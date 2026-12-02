@@ -86,7 +86,7 @@ export const EmailVerificationModal: React.FC = () => {
           <p className="text-xs text-rose-100 font-medium mt-1">
             {emailVerificationSent === false
               ? <>Your verification link for <strong className="text-white">{currentUser.Email}</strong> has not been confirmed delivered yet. Tap “Resend verification email” below.</>
-              : <>We sent a verification link to <strong className="text-white">{currentUser.Email}</strong>. Open your inbox (or spam folder) and click the link in that email to verify your account.</>}
+              : <>We sent a verification link to <strong className="text-white">{currentUser.Email}</strong>. Check your inbox <strong className="text-white">and your spam folder</strong> — it often lands in spam — and click the link in that email to verify your account.</>}
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export const EmailVerificationModal: React.FC = () => {
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-pink-50 via-rose-50 to-teal-50 border border-pink-200 text-xs text-[#111827] font-semibold leading-relaxed flex items-start gap-2.5">
             <Sparkles className="w-4 h-4 text-[#BE185D] shrink-0 mt-0.5" />
             <span>
-              Our first 50 eligible members receive one month of Premium FREE! Sign up and verify your email to discover if you’ve claimed a spot.
+              The first 50 verified members get Premium+ FREE for 30 days as soon as we get enough people for speed dating to launch. Verify your email now to claim your spot before they’re gone!
             </span>
           </div>
 

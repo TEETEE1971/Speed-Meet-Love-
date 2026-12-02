@@ -85,7 +85,7 @@ const MainContent: React.FC = () => {
             <div className="flex items-center gap-2 text-center sm:text-left">
               <Mail className="w-4 h-4 text-[#BE185D] shrink-0" />
               <span>
-                Please verify your email address (<strong>{currentUser.Email}</strong>) to complete your account verification.
+                Verify your account to claim your spot! Check your inbox — <strong>and your spam folder</strong> — for the verification email sent to <strong>{currentUser.Email}</strong>. The first 50 verified members get <strong>Premium+ FREE for 30 days</strong> as soon as we get enough people for speed dating to launch.
               </span>
             </div>
             <button
