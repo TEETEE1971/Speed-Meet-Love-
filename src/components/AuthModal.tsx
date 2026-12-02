@@ -763,7 +763,7 @@ export const AuthModal: React.FC = () => {
               <div className="p-3 rounded-xl bg-gradient-to-r from-pink-50 via-rose-50 to-teal-50 border border-pink-200 text-xs text-[#111827] font-semibold flex items-start gap-2 leading-relaxed">
                 <Heart className="w-4 h-4 text-[#BE185D] fill-[#BE185D] shrink-0 mt-0.5" />
                 <span>
-                  Our first 50 eligible members receive one month of Premium FREE! Sign up and verify your email to discover if you’ve claimed a spot.
+                  The first 50 verified members get Premium+ FREE for 30 days as soon as we get enough people for speed dating to launch. Sign up and verify your email to claim your spot — and check your spam folder for the verification email!
                 </span>
               </div>
 
