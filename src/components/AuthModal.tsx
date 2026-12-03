@@ -209,6 +209,13 @@ export const AuthModal: React.FC = () => {
       if (!res.success) {
         setSignUpError(res.error || 'Failed to create account.');
       } else {
+        try {
+          if (typeof window !== 'undefined' && typeof (window as any).gtag === 'function') {
+            (window as any).gtag('event', 'conversion', { 'send_to': 'AW-18530244306/UjSVCNPJlMQdENKt9INF' });
+          }
+        } catch {
+          // Never block sign-up if analytics throws
+        }
         setIsAuthModalOpen(false);
       }
     } catch (err: any) {
