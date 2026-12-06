@@ -34,6 +34,7 @@ import { ContactPage } from './components/ContactPage';
 import { OwnerReportsView } from './components/OwnerReportsView';
 import { AuthModal } from './components/AuthModal';
 import { AuthGate } from './components/AuthGate';
+import { VerifyGate } from './components/VerifyGate';
 import { EmailVerificationModal } from './components/EmailVerificationModal';
 import { LaunchOfferCelebrationModal } from './components/LaunchOfferCelebrationModal';
 import { Heart, Zap, Sparkles, Mail } from 'lucide-react';
@@ -75,11 +76,18 @@ const MainContent: React.FC = () => {
     }
   }, [currentView]);
 
+  const needsVerification =
+    isAuthenticated &&
+    !!currentUser &&
+    currentUser.EmailVerified !== true &&
+    !isOwner &&
+    !currentUser.IsTester;
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FFF8FA] text-[#111827] font-medium">
       <Navbar />
 
-      {isAuthenticated && currentUser && currentUser.EmailVerified !== true && !isOwner && !currentUser.IsTester && (
+      {needsVerification && (
         <div className="bg-gradient-to-r from-pink-50 via-rose-50 to-teal-50 border-b border-pink-200 px-4 py-2.5">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#111827] font-medium">
             <div className="flex items-center gap-2 text-center sm:text-left">
@@ -144,16 +152,16 @@ const MainContent: React.FC = () => {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <ErrorBoundary fallbackTitle="Speed Meet Love Lounge">
           {currentView === 'home' && <HomeScreen />}
-          {currentView === 'browse' && (isAuthenticated ? <BrowseProfiles /> : <AuthGate featureName="Browse Singles" />)}
-          {currentView === 'matches' && (isAuthenticated ? <MatchResults /> : <AuthGate featureName="My Matches" />)}
-          {currentView === 'results' && (isAuthenticated ? <MatchRevealScreen /> : <AuthGate featureName="Date Spark Reveal" />)}
-          {currentView === 'second_date' && (isAuthenticated ? <SecondChanceDateRoom /> : <AuthGate featureName="Second-Chance Date Lounge" />)}
-          {currentView === 'messages' && (isAuthenticated ? <MessagingPortal /> : <AuthGate featureName="Messages" />)}
-          {currentView === 'friday' && (isAuthenticated ? <EventList /> : <AuthGate featureName="Weekend Speed Dating Events" />)}
-          {currentView === 'lobby' && (isAuthenticated ? <EventLobby /> : <AuthGate featureName="Waiting Room & Event Lobby" />)}
-          {currentView === 'live' && (isAuthenticated ? <LiveRoundScreen /> : <AuthGate featureName="Live Speed Dating Video" />)}
+          {currentView === 'browse' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Browse Singles" /> : <BrowseProfiles />) : <AuthGate featureName="Browse Singles" />)}
+          {currentView === 'matches' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="My Matches" /> : <MatchResults />) : <AuthGate featureName="My Matches" />)}
+          {currentView === 'results' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Date Spark Reveal" /> : <MatchRevealScreen />) : <AuthGate featureName="Date Spark Reveal" />)}
+          {currentView === 'second_date' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Second-Chance Date Lounge" /> : <SecondChanceDateRoom />) : <AuthGate featureName="Second-Chance Date Lounge" />)}
+          {currentView === 'messages' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Messages" /> : <MessagingPortal />) : <AuthGate featureName="Messages" />)}
+          {currentView === 'friday' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Weekend Speed Dating Events" /> : <EventList />) : <AuthGate featureName="Weekend Speed Dating Events" />)}
+          {currentView === 'lobby' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Waiting Room & Event Lobby" /> : <EventLobby />) : <AuthGate featureName="Waiting Room & Event Lobby" />)}
+          {currentView === 'live' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Live Speed Dating Video" /> : <LiveRoundScreen />) : <AuthGate featureName="Live Speed Dating Video" />)}
           {currentView === 'pricing' && <SubscriptionScreen />}
-          {currentView === 'profile' && (isAuthenticated ? <ProfileSetup /> : <AuthGate featureName="Profile Settings" />)}
+          {currentView === 'profile' && (isAuthenticated ? (needsVerification ? <VerifyGate featureName="Profile Settings" /> : <ProfileSetup />) : <AuthGate featureName="Profile Settings" />)}
           {currentView === 'tables' && (isOwner ? <DatabaseViewer /> : <AuthGate featureName="Platform Settings" />)}
           {currentView === 'privacy' && <PrivacyPolicy />}
           {currentView === 'delete_account' && <DeleteAccountPage />}

@@ -6799,6 +6799,15 @@ app.get('/api/members', async (req, res) => {
     loadUsersFromDisk();
   }
 
+  const requester = serverUsers.get(authUser.userId);
+  if (requester && requester.emailVerified !== true && !isTesterAccount(requester)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Email verification required',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+  }
+
   const members = Array.from(serverUsers.values())
     .filter(u => u.userId !== authUser.userId)
     .filter(u => !isDemoUserRecord(u))
