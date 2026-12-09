@@ -267,7 +267,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
               {/* 2. Inner Left Overlapping Rectangular Photo */}
               <div className="relative w-32 h-48 sm:w-44 sm:h-62 md:w-50 md:h-72 rounded-2xl sm:rounded-3xl shadow-2xl border-3 sm:border-4 border-white overflow-hidden -mr-6 sm:-mr-8 md:-mr-10 transform -rotate-6 z-10 hover:rotate-0 hover:z-25 transition-all group">
                 <img
-                  src="/assets/woman_sarah.jpg"
+                  src="/assets/home-left-woman.jpg"
                   alt="Speed Meet Love"
                   className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform"
                 />
@@ -297,15 +297,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
                   </div>
                 </div>
 
-                {/* ELEGANT PINK HEART BADGE (Exact User Requirement: "Kristy ❤️ Founder of Speed Meet Love") */}
-                <div className="absolute -bottom-4 sm:-bottom-5 inset-x-0 mx-auto w-max max-w-[95%] z-40 text-center">
-                  <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-1.5 sm:py-2 rounded-full bg-gradient-to-r from-[#FF2E93] via-rose-500 to-red-600 text-white shadow-2xl border-2 sm:border-3 border-white font-black text-xs sm:text-sm tracking-tight whitespace-nowrap">
-                    <span>Kristy</span>
-                    <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white text-white shrink-0 animate-pulse" />
-                    <span>Founder of Speed Meet Love</span>
-                  </div>
-                </div>
-
                 {/* Decorative Floating Hearts Around Central Photo */}
                 <div className="absolute -top-3.5 -right-2 bg-gradient-to-r from-red-600 to-[#FF2E93] text-white p-2 rounded-full shadow-xl border-2 border-white animate-bounce">
                   <Heart className="w-4 h-4 fill-white text-white" />
@@ -318,7 +309,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
               {/* 4. Inner Right Overlapping Rectangular Photo */}
               <div className="relative w-32 h-48 sm:w-44 sm:h-62 md:w-50 md:h-72 rounded-2xl sm:rounded-3xl shadow-2xl border-3 sm:border-4 border-white overflow-hidden -ml-6 sm:-ml-8 md:-ml-10 transform rotate-6 z-10 hover:rotate-0 hover:z-25 transition-all group">
                 <img
-                  src="/assets/woman_elena.jpg"
+                  src="/assets/home-right-man.jpg"
                   alt="Speed Meet Love"
                   className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform"
                 />
@@ -331,6 +322,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
                   alt="Speed Meet Love"
                   className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform"
                 />
+              </div>
+
+              {/* ELEGANT PINK HEART BADGE (Centered horizontally relative to full photo-fan container) */}
+              <div className="absolute left-1/2 -translate-x-1/2 -bottom-4 sm:-bottom-5 w-max max-w-[95vw] z-40 text-center">
+                <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-1.5 sm:py-2 rounded-full bg-gradient-to-r from-[#FF2E93] via-rose-500 to-red-600 text-white shadow-2xl border-2 sm:border-3 border-white font-black text-xs sm:text-sm tracking-tight whitespace-nowrap">
+                  <span>Kristy</span>
+                  <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white text-white shrink-0 animate-pulse" />
+                  <span>Founder of Speed Meet Love</span>
+                </div>
               </div>
 
             </div>
@@ -631,7 +631,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
               How Speed Meet Love Connects Singles: Profiles, Mutual Matches, Messaging &amp; Live Events
             </h2>
             <p className="text-sm sm:text-base text-[#111827] font-medium leading-relaxed">
-              Speed Meet Love is an adults-only (18+) dating community built for singles who prefer real face-to-face chemistry over endless swiping. Join for free to browse profiles, discover mutual interest privately, message confirmed matches with Premium, and reserve your spot on the waiting list for upcoming live video speed-dating events.
+              Speed Meet Love is an adults-only (18+) dating community where members meet three ways: browse profiles, swipe, and live video dates. Discover mutual interest privately, message confirmed matches, and connect face to face in structured 5-minute video speed-dating events.
             </p>
           </div>
 
@@ -684,11 +684,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
                   <Calendar className="w-5 h-5" />
                 </div>
                 <h3 className="text-lg font-bold text-[#111827] font-heading">
-                  Join the Free Live Video Speed-Dating Waiting List
+                  Join the Live Video Speed-Dating Waiting List
                 </h3>
               </div>
               <p className="text-sm text-[#111827] font-medium leading-relaxed">
-                Upcoming live events feature structured 5-minute face-to-face video rounds with calm 2-minute breaks and mutual consent before every date begins. The first event date will be announced once enough compatible singles join, so every room launches with balanced, engaging conversations across your preferences. Joining the waiting list is completely free and puts you first in line for our opening night invitation.
+                Upcoming live events feature structured 5-minute face-to-face video rounds with calm 2-minute breaks and mutual consent before every date begins. The first event date will be announced once enough compatible singles join, so every room launches with balanced, engaging conversations across your preferences. Joining the waiting list only takes a moment.
               </p>
             </article>
           </div>
@@ -709,7 +709,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
               disabled={waitlistLoading}
               className="shrink-0 py-3 px-6 rounded-full bg-[#B91C1C] hover:bg-red-800 text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
             >
-              {isAuthenticated && waitlistJoined ? 'On the Event Waiting List' : 'Join Free Waiting List'}
+              {isAuthenticated && waitlistJoined ? 'On the Event Waiting List' : 'Join Waiting List'}
             </button>
           </div>
         </div>

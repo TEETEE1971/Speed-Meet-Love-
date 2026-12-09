@@ -212,6 +212,7 @@ export const AuthModal: React.FC = () => {
         try {
           if (typeof window !== 'undefined' && typeof (window as any).gtag === 'function') {
             (window as any).gtag('event', 'conversion', { 'send_to': 'AW-18530244306/UjSVCNPJlMQdENKt9INF' });
+            (window as any).gtag('event', 'sign_up', { method: 'Email' });
           }
         } catch {
           // Never block sign-up if analytics throws
