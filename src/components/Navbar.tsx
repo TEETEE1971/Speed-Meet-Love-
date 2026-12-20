@@ -23,6 +23,7 @@ import {
   LogOut,
   UserPlus,
   Users,
+  Mail,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { SpeedMeetLoveLogo } from './SpeedMeetLoveLogo';
@@ -34,14 +35,18 @@ interface NavRoundedButtonProps {
   onClick: () => void;
   icon: React.ReactNode;
   variant: 'desktop' | 'mobile';
+  colorScheme?: 'default' | 'turquoise' | 'lilac' | 'purple' | 'pink' | 'white' | 'gray';
 }
 
 const TAP_HEART_PARTICLES = [
-  { id: 'p1', className: 'nav-heart-p1 text-[#FF2E93] text-[10px]' },
-  { id: 'p2', className: 'nav-heart-p2 text-[#FFF1F5] text-[9px]' },
-  { id: 'p3', className: 'nav-heart-p3 text-[#FDA4AF] text-[11px]' },
-  { id: 'p4', className: 'nav-heart-p4 text-[#F43F5E] text-[8.5px]' },
-  { id: 'p5', className: 'nav-heart-p5 text-white text-[8px]' },
+  { id: 'p1', className: 'nav-heart-p1 text-[#FF2E93] text-[12px]' },
+  { id: 'p2', className: 'nav-heart-p2 text-[#2DD4BF] text-[11px]' },
+  { id: 'p3', className: 'nav-heart-p3 text-[#F59E0B] text-[13px]' },
+  { id: 'p4', className: 'nav-heart-p4 text-[#F43F5E] text-[10px]' },
+  { id: 'p5', className: 'nav-heart-p5 text-[#8B5CF6] text-[10px]' },
+  { id: 'p6', className: 'nav-heart-p6 text-[#38BDF8] text-[11px]' },
+  { id: 'p7', className: 'nav-heart-p7 text-[#EC4899] text-[11px]' },
+  { id: 'p8', className: 'nav-heart-p8 text-white text-[11px]' },
 ];
 
 const NavRoundedButton: React.FC<NavRoundedButtonProps> = ({
@@ -50,6 +55,7 @@ const NavRoundedButton: React.FC<NavRoundedButtonProps> = ({
   onClick,
   icon,
   variant,
+  colorScheme = 'default',
 }) => {
   const [tapBurstId, setTapBurstId] = useState<number>(0);
   const [isBouncing, setIsBouncing] = useState<boolean>(false);
@@ -99,7 +105,38 @@ const NavRoundedButton: React.FC<NavRoundedButtonProps> = ({
       ? 'text-[10.5px] xl:text-[11px] tracking-[-0.01em]'
       : 'text-[9.5px] min-[380px]:text-[10.5px] sm:text-xs tracking-[-0.02em]';
 
-  const stateClass = active
+  const isTurquoise = colorScheme === 'turquoise';
+  const isLilac = colorScheme === 'lilac';
+  const isPurple = colorScheme === 'purple';
+  const isPink = colorScheme === 'pink';
+  const isWhite = colorScheme === 'white';
+  const isGray = colorScheme === 'gray';
+
+  const stateClass = isTurquoise
+    ? active
+      ? 'bg-gradient-to-b from-[#5EEAD4] via-[#2DD4BF] to-[#0D9488] text-white border border-white ring-2 ring-teal-200/95 shadow-[0_0_16px_rgba(94,234,212,0.9),0_0_26px_rgba(20,184,166,0.5),0_4px_12px_rgba(15,118,110,0.28)]'
+      : 'bg-gradient-to-b from-[#2DD4BF] via-[#14B8A6] to-[#0D9488] hover:brightness-105 text-white border border-teal-200/80 shadow-[0_3px_10px_rgba(13,148,136,0.35)]'
+    : isLilac
+    ? active
+      ? 'bg-gradient-to-b from-[#F3E8FF] via-[#E9D5FF] to-[#C084FC] text-[#4C1D95] border border-white ring-2 ring-purple-200/95 shadow-[0_0_16px_rgba(216,180,254,0.95),0_0_26px_rgba(192,132,252,0.55),0_4px_12px_rgba(107,33,168,0.26)]'
+      : 'bg-gradient-to-b from-[#E9D5FF] via-[#D8B4FE] to-[#C084FC] hover:brightness-105 text-[#4C1D95] border border-purple-200/90 shadow-[0_3px_10px_rgba(147,51,234,0.28)]'
+    : isPurple
+    ? active
+      ? 'bg-gradient-to-b from-[#C084FC] via-[#9333EA] to-[#6B21A8] text-white border border-white ring-2 ring-purple-200/95 shadow-[0_0_16px_rgba(192,132,252,0.9),0_0_26px_rgba(147,51,234,0.5),0_4px_12px_rgba(88,28,135,0.28)]'
+      : 'bg-gradient-to-b from-[#A855F7] via-[#9333EA] to-[#7E22CE] hover:brightness-105 text-white border border-purple-200/80 shadow-[0_3px_10px_rgba(126,34,206,0.35)]'
+    : isPink
+    ? active
+      ? 'bg-gradient-to-b from-[#FF4FA3] via-[#EC4899] to-[#BE185D] text-white border border-white ring-2 ring-pink-200/95 shadow-[0_0_16px_rgba(255,79,163,0.9),0_0_26px_rgba(236,72,153,0.5),0_4px_12px_rgba(157,23,77,0.28)]'
+      : 'bg-gradient-to-b from-[#EC4899] via-[#DB2777] to-[#BE185D] hover:brightness-105 text-white border border-pink-200/85 shadow-[0_3px_10px_rgba(219,39,119,0.35)]'
+    : isWhite
+    ? active
+      ? 'bg-gradient-to-b from-white via-[#FFF5F5] to-[#FFE4E6] text-[#B91C1C] border border-white ring-2 ring-red-200/95 shadow-[0_0_16px_rgba(255,255,255,0.9),0_0_26px_rgba(248,113,113,0.45),0_4px_12px_rgba(127,29,29,0.28)]'
+      : 'bg-gradient-to-b from-white via-[#FFFDFD] to-[#FFF1F2] hover:brightness-105 text-[#DC2626] border border-white/95 shadow-[0_3px_10px_rgba(127,29,29,0.28)]'
+    : isGray
+    ? active
+      ? 'bg-gradient-to-b from-[#C7CDD6] via-[#9CA3AF] to-[#7D8593] text-white border border-white ring-2 ring-gray-100/95 shadow-[0_0_16px_rgba(243,244,246,0.9),0_0_26px_rgba(156,163,175,0.55),0_4px_12px_rgba(55,65,81,0.28)]'
+      : 'bg-gradient-to-b from-[#B6BDC8] via-[#9CA3AF] to-[#7D8593] hover:brightness-105 text-white border border-gray-200/90 shadow-[0_3px_10px_rgba(55,65,81,0.3)]'
+    : active
     ? 'bg-gradient-to-b from-white via-[#FFF5F8] to-[#FFE4EE] text-[#BE123C] border border-white ring-2 ring-pink-200/90 shadow-[0_0_16px_rgba(255,192,224,0.9),0_0_26px_rgba(255,46,147,0.42),0_4px_12px_rgba(127,29,29,0.24)]'
     : 'bg-white/15 hover:bg-white/24 text-white border border-white/28 shadow-[0_3px_10px_rgba(127,29,29,0.22)]';
 
@@ -131,10 +168,24 @@ const NavRoundedButton: React.FC<NavRoundedButtonProps> = ({
         </span>
       )}
 
-      {/* Icon with Cohesive Pink/Red Accent */}
+      {/* Icon with Cohesive Accent */}
       <span
         className={`relative z-10 flex items-center justify-center transition-colors ${
-          active ? 'text-[#E11D48]' : 'text-pink-100'
+          isTurquoise
+            ? 'text-white [filter:drop-shadow(0_1px_2px_rgba(15,118,110,0.45))]'
+            : isPurple
+            ? 'text-white [filter:drop-shadow(0_1px_2px_rgba(88,28,135,0.45))]'
+            : isPink
+            ? 'text-white [filter:drop-shadow(0_1px_2px_rgba(157,23,77,0.45))]'
+            : isGray
+            ? 'text-white [filter:drop-shadow(0_1px_2px_rgba(31,41,55,0.55))]'
+            : isWhite
+            ? 'text-[#DC2626]'
+            : isLilac
+            ? 'text-[#4C1D95]'
+            : active
+            ? 'text-[#E11D48]'
+            : 'text-pink-100'
         }`}
       >
         {icon}
@@ -143,17 +194,45 @@ const NavRoundedButton: React.FC<NavRoundedButtonProps> = ({
       {/* Crisp Bold Single-Line Label */}
       <span
         className={`relative z-10 font-extrabold leading-none whitespace-nowrap select-none ${labelSizeClass} ${
-          active ? 'text-[#9F1239]' : 'text-white [text-shadow:0_1px_2px_rgba(127,29,29,0.3)]'
+          isTurquoise
+            ? 'text-white [text-shadow:0_1px_2px_rgba(15,118,110,0.5)]'
+            : isPurple
+            ? 'text-white [text-shadow:0_1px_2px_rgba(88,28,135,0.5)]'
+            : isPink
+            ? 'text-white [text-shadow:0_1px_2px_rgba(157,23,77,0.5)]'
+            : isGray
+            ? 'text-white [text-shadow:0_1px_2px_rgba(31,41,55,0.6)]'
+            : isWhite
+            ? 'text-[#DC2626]'
+            : isLilac
+            ? 'text-[#4C1D95]'
+            : active
+            ? 'text-[#9F1239]'
+            : 'text-white [text-shadow:0_1px_2px_rgba(127,29,29,0.3)]'
         }`}
       >
         {label}
       </span>
 
-      {/* Subtle Glowing Pink-Red Accent Bar on Active Tab */}
+      {/* Subtle Glowing Accent Bar on Active Tab */}
       {active && (
         <span
           aria-hidden="true"
-          className="absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-gradient-to-r from-[#DC2626] via-[#E11D48] to-[#FF2E93] shadow-[0_0_6px_rgba(255,46,147,0.75)]"
+          className={`absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full ${
+            isTurquoise
+              ? 'bg-gradient-to-r from-white via-[#CCFBF1] to-white shadow-[0_0_6px_rgba(255,255,255,0.85)]'
+              : isLilac
+              ? 'bg-gradient-to-r from-[#7E22CE] via-[#581C87] to-[#7E22CE] shadow-[0_0_6px_rgba(126,34,206,0.55)]'
+              : isPurple
+              ? 'bg-gradient-to-r from-white via-[#F3E8FF] to-white shadow-[0_0_6px_rgba(255,255,255,0.85)]'
+              : isPink
+              ? 'bg-gradient-to-r from-white via-[#FCE7F3] to-white shadow-[0_0_6px_rgba(255,255,255,0.85)]'
+              : isGray
+              ? 'bg-gradient-to-r from-white via-[#F3F4F6] to-white shadow-[0_0_6px_rgba(255,255,255,0.85)]'
+              : isWhite
+              ? 'bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#DC2626] shadow-[0_0_6px_rgba(220,38,38,0.55)]'
+              : 'bg-gradient-to-r from-[#DC2626] via-[#E11D48] to-[#FF2E93] shadow-[0_0_6px_rgba(255,46,147,0.75)]'
+          }`}
         />
       )}
     </button>
@@ -180,6 +259,7 @@ export const Navbar: React.FC = () => {
     pendingSecondDateCount,
     isOwner,
     isFreeDuringLaunch,
+    premiumPlusPromoActive,
   } = useApp();
 
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -201,6 +281,12 @@ export const Navbar: React.FC = () => {
       return {
         label: 'Free During Launch',
         style: 'bg-white text-[#BE123C] font-black shadow-sm border border-rose-100',
+      };
+    }
+    if (premiumPlusPromoActive && currentUser?.HolidayPromoActive) {
+      return {
+        label: 'Plus Free · Dec 13–27',
+        style: 'bg-amber-300 text-slate-950 font-black shadow-sm border border-amber-200',
       };
     }
     if (tier === 'Premium Plus') {
@@ -252,6 +338,7 @@ export const Navbar: React.FC = () => {
           {/* 1. Home */}
           <NavRoundedButton
             variant="desktop"
+            colorScheme="turquoise"
             label="Home"
             active={currentView === 'home'}
             onClick={() => setCurrentView('home')}
@@ -261,6 +348,7 @@ export const Navbar: React.FC = () => {
           {/* 2. Browse */}
           <NavRoundedButton
             variant="desktop"
+            colorScheme="gray"
             label="Browse"
             active={currentView === 'browse'}
             onClick={() => setCurrentView('browse')}
@@ -270,17 +358,14 @@ export const Navbar: React.FC = () => {
           {/* 3. Matches */}
           <NavRoundedButton
             variant="desktop"
+            colorScheme="lilac"
             label="Matches"
             active={currentView === 'matches' || currentView === 'results'}
             onClick={() => setCurrentView('matches')}
             icon={
               <div className="relative">
                 <Heart
-                  className={`w-4 h-4 shrink-0 stroke-[2.35] ${
-                    currentView === 'matches' || currentView === 'results'
-                      ? 'fill-[#E11D48] text-[#E11D48]'
-                      : 'fill-pink-200/80 text-pink-100'
-                  }`}
+                  className="w-4 h-4 shrink-0 stroke-[2.35] fill-[#581C87] text-[#581C87]"
                 />
                 {pendingSecondDateCount > 0 ? (
                   <span
@@ -302,6 +387,7 @@ export const Navbar: React.FC = () => {
           {/* 4. Messages */}
           <NavRoundedButton
             variant="desktop"
+            colorScheme="white"
             label="Messages"
             active={currentView === 'messages'}
             onClick={() => setCurrentView('messages')}
@@ -311,6 +397,7 @@ export const Navbar: React.FC = () => {
           {/* 5. Events */}
           <NavRoundedButton
             variant="desktop"
+            colorScheme="turquoise"
             label="Events"
             active={currentView === 'friday' || currentView === 'lobby' || currentView === 'live'}
             onClick={() => setCurrentView('friday')}
@@ -320,6 +407,7 @@ export const Navbar: React.FC = () => {
           {/* 6. Profile */}
           <NavRoundedButton
             variant="desktop"
+            colorScheme="purple"
             label="Profile"
             active={currentView === 'profile'}
             onClick={() => setCurrentView('profile')}
@@ -371,7 +459,11 @@ export const Navbar: React.FC = () => {
                     {currentUser.FirstName}
                   </div>
                   <div className="text-[10px] text-rose-100 font-bold leading-tight">
-                    {isFreeDuringLaunch ? 'Free Launch Access' : currentUser.SubscriptionTier}
+                    {isFreeDuringLaunch
+                      ? 'Free Launch Access'
+                      : premiumPlusPromoActive && currentUser.HolidayPromoActive
+                      ? 'Plus Free · Dec 13–27'
+                      : currentUser.SubscriptionTier}
                   </div>
                 </div>
                 <Avatar user={currentUser} size="sm" showBadge />
@@ -396,6 +488,8 @@ export const Navbar: React.FC = () => {
                           ? currentUser.LaunchOfferGranted && currentUser.LaunchOfferGrantNumber
                             ? `Founding #${currentUser.LaunchOfferGrantNumber} · Free Launch`
                             : 'Free During Launch'
+                          : premiumPlusPromoActive && currentUser.HolidayPromoActive
+                          ? 'Premium Plus Free · Dec 13–27'
                           : `Tier: ${currentUser.SubscriptionTier}`}
                       </span>
                     </div>
@@ -545,6 +639,16 @@ export const Navbar: React.FC = () => {
                           <Heart className="w-4 h-4 text-[#BE185D] fill-[#BE185D]" />
                           <span>Private Event Waitlist</span>
                         </button>
+                        <button
+                          onClick={() => {
+                            setCurrentView('owner_email_alerts');
+                            setProfileDropdownOpen(false);
+                          }}
+                          className="w-full text-left px-2.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-[#0F766E] flex items-center gap-2 font-bold text-xs border border-teal-200 cursor-pointer"
+                        >
+                          <Mail className="w-4 h-4 text-[#0D9488]" />
+                          <span>Email Alerts</span>
+                        </button>
                       </>
                     )}
                     {['usr_kristy', 'usr_me', 'usr_01', 'usr_02', 'usr_03'].includes(currentUser.UserID) && (
@@ -634,6 +738,7 @@ export const Navbar: React.FC = () => {
         {/* 1. Home */}
         <NavRoundedButton
           variant="mobile"
+          colorScheme="turquoise"
           label="Home"
           active={currentView === 'home'}
           onClick={() => setCurrentView('home')}
@@ -643,6 +748,7 @@ export const Navbar: React.FC = () => {
         {/* 2. Browse */}
         <NavRoundedButton
           variant="mobile"
+          colorScheme="gray"
           label="Browse"
           active={currentView === 'browse'}
           onClick={() => setCurrentView('browse')}
@@ -652,17 +758,14 @@ export const Navbar: React.FC = () => {
         {/* 3. Matches */}
         <NavRoundedButton
           variant="mobile"
+          colorScheme="lilac"
           label="Matches"
           active={currentView === 'matches' || currentView === 'results'}
           onClick={() => setCurrentView('matches')}
           icon={
             <div className="relative">
               <Heart
-                className={`w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.35] ${
-                  currentView === 'matches' || currentView === 'results'
-                    ? 'fill-[#E11D48] text-[#E11D48]'
-                    : 'fill-pink-200/80 text-pink-100'
-                }`}
+                className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.35] fill-[#581C87] text-[#581C87]"
               />
               {pendingSecondDateCount > 0 ? (
                 <span className="absolute -top-1.5 -right-2 px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[8px] font-black leading-none border border-amber-300 animate-pulse flex items-center">
@@ -680,6 +783,7 @@ export const Navbar: React.FC = () => {
         {/* 4. Messages */}
         <NavRoundedButton
           variant="mobile"
+          colorScheme="white"
           label="Messages"
           active={currentView === 'messages'}
           onClick={() => setCurrentView('messages')}
@@ -689,6 +793,7 @@ export const Navbar: React.FC = () => {
         {/* 5. Events */}
         <NavRoundedButton
           variant="mobile"
+          colorScheme="turquoise"
           label="Events"
           active={currentView === 'friday' || currentView === 'lobby' || currentView === 'live'}
           onClick={() => setCurrentView('friday')}
@@ -698,6 +803,7 @@ export const Navbar: React.FC = () => {
         {/* 6. Profile */}
         <NavRoundedButton
           variant="mobile"
+          colorScheme="purple"
           label="Profile"
           active={currentView === 'profile'}
           onClick={() => setCurrentView('profile')}
@@ -1071,6 +1177,24 @@ export const Navbar: React.FC = () => {
                       <span className="text-base font-bold">Private Event Waitlist</span>
                     </div>
                     <ChevronRight className={`w-4 h-4 ${currentView === 'owner_waitlist' ? 'text-white' : 'text-[#BE185D]'}`} />
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setCurrentView('owner_email_alerts');
+                      setMenuDrawerOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl transition-all cursor-pointer ${
+                      currentView === 'owner_email_alerts'
+                        ? 'btn-glossy-red-pink text-white shadow-md'
+                        : 'bg-teal-50/70 border border-teal-200 text-[#0F766E] hover:bg-teal-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Mail className={`w-5 h-5 shrink-0 ${currentView === 'owner_email_alerts' ? 'text-white' : 'text-[#0D9488]'}`} />
+                      <span className="text-base font-bold">Email Alerts</span>
+                    </div>
+                    <ChevronRight className={`w-4 h-4 ${currentView === 'owner_email_alerts' ? 'text-white' : 'text-[#0D9488]'}`} />
                   </button>
                 </>
               )}

@@ -866,6 +866,7 @@ app.post('/api/events/:eventId/reset-rounds', (req, res) => {
     }
   }
   saveConsentToDisk();
+  clearEventPairHistory(eventId, userId);
 
   saveSharedRoundsToDisk();
   return res.json({ success: true, clearedCount, message: `Reset ${clearedCount} rounds for event ${eventId}` });
@@ -882,11 +883,12 @@ app.post('/api/events/:eventId/leave', (req, res) => {
 
   const now = Date.now();
 
-  // 1. Remove from liveEventQueues
+  // 1. Remove from liveEventQueues and exclude from lookahead pairing wait (preserving pair history)
   const queue = liveEventQueues.get(eventId);
   if (queue) {
     queue.delete(userId);
   }
+  markUserLeftEvent(eventId, userId);
 
   // 2. Remove readiness from roundConsentStore for this event
   for (const [rKey, rMap] of roundConsentStore.entries()) {
@@ -1408,6 +1410,9 @@ app.post('/api/events/:eventId/rounds/:roundIndex/vote', (req, res) => {
     };
     roundVotes.set(voteId, vote);
   }
+
+  // Record this completed date pair so the same two members are never paired twice in this event
+  recordEventPair(eventId, userId, partnerId);
   saveVotesToDisk();
 
   // Sync session store with vote
@@ -1839,7 +1844,7 @@ app.post('/api/second-date/request', (req, res) => {
     });
   }
 
-  // Feature 5: Server-enforced membership check (unlocked free during launch; Premium Plus $14.99/mo once paid returns)
+  // Feature 5: Server-enforced membership check (unlocked free during launch or Dec 13-27 holiday promo; Premium Plus $14.99/mo otherwise)
   if (!isFreeDuringLaunch()) {
     const authUser = verifyAuthenticatedUser(req);
     const targetUser = authUser ? serverUsers.get(authUser.userId) : (serverUsers.get(userId) || null);
@@ -1852,7 +1857,7 @@ app.post('/api/second-date/request', (req, res) => {
           error: 'Access denied: Second Chance live video dates require an active Premium Plus membership ($14.99/mo).',
         });
       }
-    } else if (tier && tier !== 'Premium Plus') {
+    } else if (!isHolidayPremiumPlusPromoActive() && tier && tier !== 'Premium Plus') {
       return res.status(403).json({
         success: false,
         code: 'PREMIUM_PLUS_REQUIRED',
@@ -2147,7 +2152,7 @@ app.post('/api/second-date/start', (req, res) => {
           error: 'Access denied: Second Chance live video dates require an active Premium Plus membership ($14.99/mo).',
         });
       }
-    } else if (tier && tier !== 'Premium Plus') {
+    } else if (!isHolidayPremiumPlusPromoActive() && tier && tier !== 'Premium Plus') {
       return res.status(403).json({
         success: false,
         code: 'PREMIUM_PLUS_REQUIRED',
@@ -2434,6 +2439,41 @@ export function isFreeDuringLaunch(): boolean {
   return launchOfferConfig.freeDuringLaunch !== false;
 }
 
+export const HOLIDAY_PROMO_START_DATE_ET = '2026-12-13';
+export const HOLIDAY_PROMO_END_DATE_ET = '2026-12-27';
+export const HOLIDAY_PROMO_DATES_LABEL = 'December 13–27, 2026';
+
+export function getEasternDateString(now = Date.now()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(now));
+  const year = parts.find(p => p.type === 'year')?.value ?? '1970';
+  const month = parts.find(p => p.type === 'month')?.value ?? '01';
+  const day = parts.find(p => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
+}
+
+export function isHolidayPremiumPlusPromoActive(now = Date.now()): boolean {
+  const etDate = getEasternDateString(now);
+  return etDate >= HOLIDAY_PROMO_START_DATE_ET && etDate <= HOLIDAY_PROMO_END_DATE_ET;
+}
+
+export function getHolidayPremiumPlusPromoStatus(now = Date.now()) {
+  const active = isHolidayPremiumPlusPromoActive(now);
+  return {
+    active,
+    startDate: HOLIDAY_PROMO_START_DATE_ET,
+    endDate: HOLIDAY_PROMO_END_DATE_ET,
+    datesLabel: HOLIDAY_PROMO_DATES_LABEL,
+    timezone: 'America/New_York',
+    tier: 'Premium Plus' as const,
+    durationDays: 14,
+  };
+}
+
 function withLaunchOfferLock<T>(task: () => Promise<T>): Promise<T> {
   const next = launchOfferLockTail.then(task, task);
   launchOfferLockTail = next.catch(() => {});
@@ -2716,6 +2756,22 @@ export interface ServerWaitlistEntry {
 const WAITLIST_FILE = path.join(DATA_DIR, 'waitlist.json');
 const serverWaitlist = new Map<string, ServerWaitlistEntry>();
 
+export interface ServerEmailAlertRecord {
+  id: string;
+  email: string;
+  source: 'Home' | 'Events';
+  createdAt: number;
+  signedUpAt: string;
+}
+
+const EMAIL_ALERTS_FILE = path.join(DATA_DIR, 'email_alerts.json');
+const serverEmailAlerts = new Map<string, ServerEmailAlertRecord>();
+
+function getEmailAlertDocId(normEmail: string): string {
+  const digest = crypto.createHash('sha256').update(normEmail).digest('hex').slice(0, 32);
+  return `alert_${digest}`;
+}
+
 export interface ServerLaunchEventRecord {
   EventID: string;
   EventName: string;
@@ -2725,6 +2781,11 @@ export interface ServerLaunchEventRecord {
   EventEndTime: string;
   TimeZone: string;
   MaxParticipants: number;
+  MenSeats?: number;
+  WomenSeats?: number;
+  Pairing?: 'Men + Women' | 'Men + Men' | 'Women + Women';
+  SideAParticipants?: string[];
+  SideBParticipants?: string[];
   ParticipantsList: string[];
   EventStatus: 'Upcoming' | 'Live' | 'Completed';
   RoundsGenerated: boolean;
@@ -2736,6 +2797,7 @@ export interface ServerLaunchEventRecord {
   BreakDurationSeconds: number;
   MinAge: number;
   MaxAge: number;
+  AgeRangeCustomized?: boolean;
   LocationName: string;
   Confirmed: boolean;
   ConfirmedAt: number | null;
@@ -2805,6 +2867,42 @@ function saveLaunchEventsToDisk() {
   }
 }
 
+function loadEmailAlertsFromDisk() {
+  try {
+    ensureStorageDirectory();
+    if (fs.existsSync(EMAIL_ALERTS_FILE)) {
+      const data = fs.readFileSync(EMAIL_ALERTS_FILE, 'utf-8');
+      const parsed = JSON.parse(data);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item.email === 'string' && item.email.trim()) {
+            const normEmail = item.email.toLowerCase().trim();
+            serverEmailAlerts.set(normEmail, {
+              id: typeof item.id === 'string' && item.id ? item.id : getEmailAlertDocId(normEmail),
+              email: normEmail,
+              source: item.source === 'Events' ? 'Events' : 'Home',
+              createdAt: typeof item.createdAt === 'number' && item.createdAt > 0 ? item.createdAt : Date.now(),
+              signedUpAt: typeof item.signedUpAt === 'string' && item.signedUpAt ? item.signedUpAt : new Date(item.createdAt || Date.now()).toISOString(),
+            });
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to load email alerts from disk:', err);
+  }
+}
+
+function saveEmailAlertsToDisk() {
+  try {
+    ensureStorageDirectory();
+    const array = Array.from(serverEmailAlerts.values());
+    fs.writeFileSync(EMAIL_ALERTS_FILE, JSON.stringify(array, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Failed to save email alerts to disk:', err);
+  }
+}
+
 function wantsGender(interestedIn?: string, candidateGender?: string): boolean {
   if (!interestedIn || !candidateGender) return false;
   if (interestedIn === 'Everyone') return true;
@@ -2813,10 +2911,27 @@ function wantsGender(interestedIn?: string, candidateGender?: string): boolean {
   return false;
 }
 
+export type ServerEventPairing = 'Men + Women' | 'Men + Men' | 'Women + Women';
+
+export function normalizeEventPairing(
+  eventType?: string | null,
+  pairing?: string | null
+): ServerEventPairing {
+  if (eventType !== 'LGBTQ+') return 'Men + Women';
+  if (pairing === 'Men + Men' || pairing === 'Women + Women') return pairing;
+  return 'Men + Women';
+}
+
 export function areParticipantsCompatible(
   userA: { userId: string; gender?: string; interestedIn?: string; age?: number },
   userB: { userId: string; gender?: string; interestedIn?: string; age?: number },
-  eventMeta?: { eventType?: string; minAge?: number }
+  eventMeta?: {
+    eventType?: string;
+    minAge?: number;
+    pairing?: string;
+    sideA?: Set<string>;
+    sideB?: Set<string>;
+  }
 ): boolean {
   if (!userA?.userId || !userB?.userId || userA.userId === userB.userId) {
     return false;
@@ -2833,6 +2948,33 @@ export function areParticipantsCompatible(
     : 18;
   if (ageA < minRequiredAge || ageB < minRequiredAge) {
     return false;
+  }
+  const pairing = normalizeEventPairing(eventMeta?.eventType, eventMeta?.pairing);
+  if (pairing === 'Men + Men') {
+    const gA = normalizeLaunchSeatGender(userA.gender);
+    const gB = normalizeLaunchSeatGender(userB.gender);
+    if (gA !== 'Man' || gB !== 'Man') return false;
+    if (eventMeta?.sideA && eventMeta?.sideB && (eventMeta.sideA.size > 0 || eventMeta.sideB.size > 0)) {
+      const aInA = eventMeta.sideA.has(userA.userId);
+      const aInB = eventMeta.sideB.has(userA.userId);
+      const bInA = eventMeta.sideA.has(userB.userId);
+      const bInB = eventMeta.sideB.has(userB.userId);
+      return (aInA && bInB) || (aInB && bInA);
+    }
+    return true;
+  }
+  if (pairing === 'Women + Women') {
+    const gA = normalizeLaunchSeatGender(userA.gender);
+    const gB = normalizeLaunchSeatGender(userB.gender);
+    if (gA !== 'Woman' || gB !== 'Woman') return false;
+    if (eventMeta?.sideA && eventMeta?.sideB && (eventMeta.sideA.size > 0 || eventMeta.sideB.size > 0)) {
+      const aInA = eventMeta.sideA.has(userA.userId);
+      const aInB = eventMeta.sideB.has(userA.userId);
+      const bInA = eventMeta.sideA.has(userB.userId);
+      const bInB = eventMeta.sideB.has(userB.userId);
+      return (aInA && bInB) || (aInB && bInA);
+    }
+    return true;
   }
   if (!wantsGender(userA.interestedIn, userB.gender) || !wantsGender(userB.interestedIn, userA.gender)) {
     return false;
@@ -2990,19 +3132,34 @@ export function hasActiveLaunchOfferPremium(
 
 export function hasPaidOrTesterAccess(
   user: ServerUserRecord,
-  requiredTier: 'Premium' | 'Premium Plus'
+  requiredTier: 'Premium' | 'Premium Plus',
+  now = Date.now()
 ): {
   allowed: boolean;
   reason?: string;
   isTesterOverride: boolean;
   isLaunchOfferGrant?: boolean;
   isLaunchFreeAccess?: boolean;
+  isHolidayPromoAccess?: boolean;
 } {
+  const normEmail = (user.email || '').toLowerCase().trim();
+  const isBanned = Boolean(user.isBanned || bannedUsers.has(user.userId) || (normEmail && bannedUsers.has(normEmail)));
+
+  // Holiday Promo (Dec 13–27, 2026 inclusive, Eastern Time):
+  // Every email-verified, non-banned member automatically gets full Premium Plus access free (no card required).
+  if (isHolidayPremiumPlusPromoActive(now) && user.emailVerified === true && !isBanned) {
+    return {
+      allowed: true,
+      isTesterOverride: false,
+      isHolidayPromoAccess: true,
+      ...(isFreeDuringLaunch() ? { isLaunchFreeAccess: true } : {}),
+    };
+  }
+
   // During Free Launch, all non-banned members enjoy full browsing, matching, mutual-match messaging, and live events free.
   // Age verification (18+/30+), email verification, blocking, reporting, and safety bans remain strictly enforced.
   if (isFreeDuringLaunch()) {
-    const normEmail = (user.email || '').toLowerCase().trim();
-    if (user.isBanned || bannedUsers.has(user.userId) || (normEmail && bannedUsers.has(normEmail))) {
+    if (isBanned) {
       return {
         allowed: false,
         reason: 'This account has been suspended for violating community safety standards.',
@@ -3010,6 +3167,14 @@ export function hasPaidOrTesterAccess(
       };
     }
     return { allowed: true, isTesterOverride: false, isLaunchFreeAccess: true };
+  }
+
+  if (isBanned) {
+    return {
+      allowed: false,
+      reason: 'This account has been suspended for violating community safety standards.',
+      isTesterOverride: false,
+    };
   }
 
   // Free tester access is kept strictly separate from paid subscription status
@@ -3032,7 +3197,7 @@ export function hasPaidOrTesterAccess(
   }
 
   // First-50 Launch Offer preserves 30 days of free Premium+ starting when paid memberships return
-  if (hasActiveLaunchOfferPremium(user)) {
+  if (hasActiveLaunchOfferPremium(user, now)) {
     return { allowed: true, isTesterOverride: false, isLaunchOfferGrant: true };
   }
 
@@ -3282,6 +3447,39 @@ loadGrantedTestersFromDisk();
 seedDesignatedTesterRecordsIfMissing();
 loadWaitlistFromDisk();
 loadLaunchEventsFromDisk();
+loadEmailAlertsFromDisk();
+async function applyDec13LaunchEventAgeRangeMigration(persistToFirestore: boolean): Promise<void> {
+  let changed = false;
+  for (const [eid, evt] of serverLaunchEvents.entries()) {
+    const isTargetDec13Event =
+      evt.EventDate === '2026-12-13' &&
+      typeof evt.EventName === 'string' &&
+      evt.EventName.trim().toLowerCase() === 'speed meet love launch event';
+    if (isTargetDec13Event && !evt.AgeRangeCustomized && (evt.MinAge !== 18 || evt.MaxAge !== 99)) {
+      const updated: ServerLaunchEventRecord = {
+        ...evt,
+        MinAge: 18,
+        MaxAge: 99,
+      };
+      serverLaunchEvents.set(eid, updated);
+      changed = true;
+      console.log(
+        `[LAUNCH EVENT MIGRATION] Updated "${updated.EventName}" (${updated.EventDate}, ${eid}) age range from ${evt.MinAge}-${evt.MaxAge} to 18-99.`
+      );
+      if (persistToFirestore && firestoreDb) {
+        await firestoreDb
+          .collection('launch_events')
+          .doc(eid)
+          .set(cleanFirestoreObject(updated))
+          .catch(() => null);
+      }
+    }
+  }
+  if (changed) {
+    saveLaunchEventsToDisk();
+  }
+}
+void applyDec13LaunchEventAgeRangeMigration(false);
 loadLaunchOfferStateFromDisk();
 seedDefaultUsersIfEmpty();
 
@@ -3440,6 +3638,30 @@ async function syncDurableDatabaseOnStartup() {
       }
     }
 
+    // 2c-bis. Sync public email alerts from durable storage
+    const emailAlertsSnap = await firestoreDb.collection('email_alerts').get().catch(() => null);
+    if (emailAlertsSnap && !emailAlertsSnap.empty) {
+      emailAlertsSnap.forEach(d => {
+        const item = d.data() as Partial<ServerEmailAlertRecord>;
+        if (item && typeof item.email === 'string' && item.email.trim()) {
+          const normEmail = item.email.toLowerCase().trim();
+          const createdAt = typeof item.createdAt === 'number' && item.createdAt > 0 ? item.createdAt : Date.now();
+          serverEmailAlerts.set(normEmail, {
+            id: typeof item.id === 'string' && item.id ? item.id : d.id,
+            email: normEmail,
+            source: item.source === 'Events' ? 'Events' : 'Home',
+            createdAt,
+            signedUpAt: typeof item.signedUpAt === 'string' && item.signedUpAt ? item.signedUpAt : new Date(createdAt).toISOString(),
+          });
+        }
+      });
+      console.log(`[DURABLE DB] Rehydrated ${serverEmailAlerts.size} email alert(s) from Cloud Firestore.`);
+    } else if (serverEmailAlerts.size > 0) {
+      for (const record of serverEmailAlerts.values()) {
+        await firestoreDb.collection('email_alerts').doc(record.id).set(cleanFirestoreObject(record)).catch(() => null);
+      }
+    }
+
     // 2d. Sync manually scheduled launch events from durable storage
     const launchSnap = await firestoreDb.collection('launch_events').get().catch(() => null);
     if (launchSnap && !launchSnap.empty) {
@@ -3455,6 +3677,7 @@ async function syncDurableDatabaseOnStartup() {
         await firestoreDb.collection('launch_events').doc(eid).set(cleanFirestoreObject(evt)).catch(() => null);
       }
     }
+    await applyDec13LaunchEventAgeRangeMigration(true);
 
     // 2e. Sync launch offer state & grants from durable storage
     const launchCfgSnap = await firestoreDb.collection('launch_offer_config').doc('state').get().catch(() => null);
@@ -3558,6 +3781,7 @@ async function syncDurableDatabaseOnStartup() {
     saveBannedUsersToDisk();
     saveGrantedTestersToDisk();
     saveWaitlistToDisk();
+    saveEmailAlertsToDisk();
     saveLaunchEventsToDisk();
     saveLaunchOfferConfigToDisk();
     saveLaunchOfferGrantsToDisk();
@@ -3853,6 +4077,22 @@ async function deleteWaitlistEntryFromDurableDatabase(userId: string): Promise<v
       await firestoreDb.collection('event_waitlist').doc(userId).delete();
     } catch (err) {
       logFirestoreError(err, FirestoreOperationType.DELETE, `event_waitlist/${userId}`);
+    }
+  }
+}
+
+async function saveEmailAlertToDurableDatabase(record: ServerEmailAlertRecord): Promise<void> {
+  serverEmailAlerts.set(record.email, record);
+  saveEmailAlertsToDisk();
+  if (firestoreDb) {
+    const docPath = `email_alerts/${record.id}`;
+    try {
+      await firestoreDb.collection('email_alerts').doc(record.id).set(cleanFirestoreObject(record));
+    } catch (err) {
+      logFirestoreError(err, FirestoreOperationType.WRITE, docPath);
+      if (!isFirestorePermissionError(err)) {
+        throw new Error('Failed to save email alert signup to durable database.');
+      }
     }
   }
 }
@@ -4533,10 +4773,17 @@ function sanitizeUser(u: ServerUserRecord) {
     launchOfferGranted && speedDatingLaunched && launchOfferActive && !launchOfferActivationNotifiedAt
   );
 
+  const isBannedUser = Boolean(
+    u.isBanned || bannedUsers.has(u.userId) || (normEmail && bannedUsers.has(normEmail))
+  );
+  const holidayPromo = getHolidayPremiumPlusPromoStatus(now);
+  const holidayPromoActiveForUser = Boolean(holidayPromo.active && isEmailVerified && !isBannedUser);
+
   // Effective tier: granted testers receive Premium Plus; verified First-50 launch offer recipients
-  // receive 30 days of Premium Plus once speed-dating events officially launch (no card, no auto-charge)
+  // receive 30 days of Premium Plus once speed-dating events officially launch (no card, no auto-charge);
+  // during the Dec 13-27, 2026 ET holiday promo, verified non-banned members receive automatic free Premium Plus.
   let effectiveTier = isGrantedTester ? 'Premium Plus' : (u.subscriptionTier || 'Free');
-  if (launchOfferActive && effectiveTier !== 'Premium Plus') {
+  if ((launchOfferActive || holidayPromoActiveForUser) && effectiveTier !== 'Premium Plus') {
     effectiveTier = 'Premium Plus';
   }
   const effectiveStatus = isGrantedTester
@@ -4581,10 +4828,17 @@ function sanitizeUser(u: ServerUserRecord) {
     testerAccessGranted: isGrantedTester,
     testerAccessGrantedAt: u.testerAccessGrantedAt || (isGrantedTester ? grantedTesterRecords.get(normEmail)?.grantedAt : null) || null,
     testerAccessGrantedBy: u.testerAccessGrantedBy || (isGrantedTester ? grantedTesterRecords.get(normEmail)?.grantedBy : null) || null,
-    hasActiveSubscription: effectiveStatus === 'active' || effectiveStatus === 'trialing' || launchOfferActive || freeDuringLaunch,
+    hasActiveSubscription: effectiveStatus === 'active' || effectiveStatus === 'trialing' || launchOfferActive || freeDuringLaunch || holidayPromoActiveForUser,
     freeDuringLaunch,
     speedDatingLaunched,
     speedDatingLaunchedAt: launchOfferConfig.speedDatingLaunchedAt,
+    isBanned: isBannedUser,
+    IsBanned: isBannedUser,
+    holidayPromoActive: holidayPromoActiveForUser,
+    HolidayPromoActive: holidayPromoActiveForUser,
+    premiumPlusPromoActive: holidayPromo.active,
+    premiumPlusPromoStartDate: holidayPromo.startDate,
+    premiumPlusPromoEndDate: holidayPromo.endDate,
     subscriptionCurrentPeriodEnd: u.subscriptionCurrentPeriodEnd || null,
     emailVerified: isEmailVerified,
     EmailVerified: isEmailVerified,
@@ -6901,8 +7155,10 @@ app.get('/api/owner/registered-users', async (req, res) => {
     const grantWindow = getEffectiveLaunchOfferWindow(grant);
     const launchOfferActive = Boolean(grant && grantWindow.active);
     const launchOfferDeferred = Boolean(grant && grantWindow.deferred);
+    const isBannedUser = Boolean(u.isBanned || bannedUsers.has(u.userId) || bannedUsers.has(u.email.toLowerCase()));
+    const holidayPromoActiveForUser = Boolean(isHolidayPremiumPlusPromoActive() && isVerified && !isBannedUser);
     let effectiveTier: string = isGrantedTester ? 'Premium Plus' : (u.subscriptionTier || 'Free');
-    if (launchOfferActive && effectiveTier !== 'Premium Plus') {
+    if ((launchOfferActive || holidayPromoActiveForUser) && effectiveTier !== 'Premium Plus') {
       effectiveTier = 'Premium Plus';
     }
 
@@ -7161,10 +7417,11 @@ app.post('/api/owner/testers', async (req, res) => {
 // Premium Plus ($14.99/mo): price_1UZJR6GzWqYTtaSTVJCIeJip
 // ============================================================================
 
-// API: Public Launch-Free Mode & Speed-Dating Launch Status (saved prices + First-50 summary; no PII)
+// API: Public Launch-Free Mode & Speed-Dating Launch Status (saved prices + First-50 summary + Dec 13-27 promo; no PII)
 app.get('/api/launch-mode', (_req, res) => {
   const freeDuringLaunch = isFreeDuringLaunch();
   const speedDatingLaunched = isSpeedDatingOfficiallyLaunched();
+  const premiumPlusPromo = getHolidayPremiumPlusPromoStatus();
   return res.json({
     success: true,
     freeDuringLaunch,
@@ -7172,6 +7429,13 @@ app.get('/api/launch-mode', (_req, res) => {
     paidMembershipsReturnedAt: launchOfferConfig.paidMembershipsReturnedAt,
     speedDatingLaunched,
     speedDatingLaunchedAt: launchOfferConfig.speedDatingLaunchedAt,
+    premiumPlusPromoActive: premiumPlusPromo.active,
+    premiumPlusPromoStartDate: premiumPlusPromo.startDate,
+    premiumPlusPromoEndDate: premiumPlusPromo.endDate,
+    premiumPlusPromoDates: premiumPlusPromo.datesLabel,
+    premiumPlusPromoTimezone: premiumPlusPromo.timezone,
+    premiumPlusPromoDurationDays: premiumPlusPromo.durationDays,
+    premiumPlusPromo,
     savedPrices: {
       premium: 9.99,
       premiumPlus: 14.99,
@@ -7326,6 +7590,7 @@ app.get('/api/stripe/config', async (_req, res) => {
   await ensureStripePricesResolved();
   const webhookConfig = getStripeWebhookSecretConfig();
   const freeDuringLaunch = isFreeDuringLaunch();
+  const premiumPlusPromo = getHolidayPremiumPlusPromoStatus();
   res.json({
     success: true,
     isConfigured: Boolean(stripe),
@@ -7342,10 +7607,14 @@ app.get('/api/stripe/config', async (_req, res) => {
     webhookSecretFormatValid: webhookConfig.validFormatCount > 0,
     serverStartedAt: SERVER_STARTED_AT,
     freeDuringLaunch,
+    premiumPlusPromoActive: premiumPlusPromo.active,
+    premiumPlusPromo,
     paidMembershipsPaused: freeDuringLaunch,
     paidMembershipsReturnedAt: launchOfferConfig.paidMembershipsReturnedAt,
-    premiumPlusPaused: freeDuringLaunch,
-    premiumPlusPauseMessage: freeDuringLaunch
+    premiumPlusPaused: freeDuringLaunch || premiumPlusPromo.active,
+    premiumPlusPauseMessage: premiumPlusPromo.active
+      ? 'Premium Plus is FREE for 14 days (December 13–27, 2026) for email-verified members — no card required.'
+      : freeDuringLaunch
       ? 'Free during launch — no card required.'
       : 'Available with Premium Plus ($14.99/mo).',
     prices: {
@@ -7366,8 +7635,10 @@ app.get('/api/stripe/config', async (_req, res) => {
         amount: 14.99,
         interval: 'month',
         currency: 'USD',
-        pausedForNewPurchases: freeDuringLaunch,
-        pauseMessage: freeDuringLaunch
+        pausedForNewPurchases: freeDuringLaunch || premiumPlusPromo.active,
+        pauseMessage: premiumPlusPromo.active
+          ? 'Free Dec 13–27 for email-verified members — no card required.'
+          : freeDuringLaunch
           ? 'Free during launch — no card required.'
           : 'Available with Premium Plus ($14.99/mo).',
         features: [
@@ -7607,11 +7878,302 @@ app.get('/api/owner/waitlist', (req, res) => {
   });
 });
 
+// ============================================================================
+// PUBLIC EVENT EMAIL ALERTS SIGNUP & OWNER-ONLY ADMIN LIST
+// No user account created, no sign-in required for public signup.
+// ============================================================================
+
+app.post('/api/email-alerts', async (req, res) => {
+  const rawEmail = req.body?.email;
+  if (typeof rawEmail !== 'string') {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter a valid email address.',
+    });
+  }
+
+  const normEmail = rawEmail.trim().toLowerCase();
+  if (
+    !normEmail ||
+    normEmail.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normEmail)
+  ) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter a valid email address.',
+    });
+  }
+
+  const rawSource = req.body?.source;
+  const source: 'Home' | 'Events' =
+    rawSource === 'Events' ? 'Events' : 'Home';
+
+  const docId = getEmailAlertDocId(normEmail);
+
+  // Check both memory store and durable Cloud Firestore for duplicate submissions
+  let alreadyExists = serverEmailAlerts.has(normEmail);
+  if (!alreadyExists && firestoreDb) {
+    try {
+      const existingDoc = await firestoreDb.collection('email_alerts').doc(docId).get();
+      if (existingDoc.exists) {
+        const existingData = existingDoc.data() as Partial<ServerEmailAlertRecord>;
+        const existingCreatedAt =
+          typeof existingData?.createdAt === 'number' && existingData.createdAt > 0
+            ? existingData.createdAt
+            : Date.now();
+        serverEmailAlerts.set(normEmail, {
+          id: docId,
+          email: normEmail,
+          source: existingData?.source === 'Events' ? 'Events' : 'Home',
+          createdAt: existingCreatedAt,
+          signedUpAt:
+            typeof existingData?.signedUpAt === 'string' && existingData.signedUpAt
+              ? existingData.signedUpAt
+              : new Date(existingCreatedAt).toISOString(),
+        });
+        saveEmailAlertsToDisk();
+        alreadyExists = true;
+      }
+    } catch {
+      // Fallback to in-memory / disk state if Firestore read fails
+    }
+  }
+
+  if (alreadyExists) {
+    return res.json({
+      success: true,
+      alreadySubscribed: true,
+      message: "You're already on the list.",
+    });
+  }
+
+  const now = Date.now();
+  const record: ServerEmailAlertRecord = {
+    id: docId,
+    email: normEmail,
+    source,
+    createdAt: now,
+    signedUpAt: new Date(now).toISOString(),
+  };
+
+  await saveEmailAlertToDurableDatabase(record);
+
+  return res.status(201).json({
+    success: true,
+    alreadySubscribed: false,
+    message: "You're on the list! Watch your inbox before the next event.",
+  });
+});
+
+app.get('/api/owner/email-alerts', async (req, res) => {
+  const authUser = verifyAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({
+      success: false,
+      code: 'UNAUTHORIZED',
+      error: 'Authentication required.',
+    });
+  }
+  if (!isOwnerUser(authUser)) {
+    return res.status(403).json({
+      success: false,
+      code: 'OWNER_ONLY',
+      error: 'Forbidden: Only the site owner can view the Email Alerts list.',
+    });
+  }
+
+  if (firestoreDb) {
+    try {
+      const snap = await firestoreDb.collection('email_alerts').get();
+      if (!snap.empty) {
+        snap.forEach(d => {
+          const item = d.data() as Partial<ServerEmailAlertRecord>;
+          if (item && typeof item.email === 'string' && item.email.trim()) {
+            const normEmail = item.email.toLowerCase().trim();
+            const createdAt =
+              typeof item.createdAt === 'number' && item.createdAt > 0
+                ? item.createdAt
+                : Date.now();
+            serverEmailAlerts.set(normEmail, {
+              id: typeof item.id === 'string' && item.id ? item.id : d.id,
+              email: normEmail,
+              source: item.source === 'Events' ? 'Events' : 'Home',
+              createdAt,
+              signedUpAt:
+                typeof item.signedUpAt === 'string' && item.signedUpAt
+                  ? item.signedUpAt
+                  : new Date(createdAt).toISOString(),
+            });
+          }
+        });
+      }
+    } catch (e) {
+      console.warn('[DURABLE DB] Error refreshing email_alerts from Firestore:', e);
+    }
+  } else {
+    loadEmailAlertsFromDisk();
+  }
+
+  const alerts = Array.from(serverEmailAlerts.values()).sort(
+    (a, b) => b.createdAt - a.createdAt
+  );
+
+  return res.json({
+    success: true,
+    totalCount: alerts.length,
+    alerts,
+  });
+});
+
+function normalizeLaunchSeatGender(gender?: string | null): 'Man' | 'Woman' | null {
+  if (!gender) return null;
+  const g = String(gender).trim().toLowerCase();
+  if (g === 'man' || g === 'male') return 'Man';
+  if (g === 'woman' || g === 'female') return 'Woman';
+  return null;
+}
+
+function getLaunchEventSideLists(evt: ServerLaunchEventRecord): {
+  pairing: ServerEventPairing;
+  sideA: string[];
+  sideB: string[];
+} {
+  const pairing = normalizeEventPairing(evt.EventType, evt.Pairing);
+  const participantsSet = new Set(evt.ParticipantsList || []);
+
+  if (pairing === 'Men + Women') {
+    const sideA: string[] = [];
+    const sideB: string[] = [];
+    for (const uid of participantsSet) {
+      const member = serverUsers.get(uid);
+      const normalized = normalizeLaunchSeatGender(member?.gender);
+      if (normalized === 'Man') sideA.push(uid);
+      else if (normalized === 'Woman') sideB.push(uid);
+    }
+    return { pairing, sideA, sideB };
+  }
+
+  const rawA = Array.isArray(evt.SideAParticipants) ? evt.SideAParticipants : [];
+  const rawB = Array.isArray(evt.SideBParticipants) ? evt.SideBParticipants : [];
+  const sideA: string[] = [];
+  const sideB: string[] = [];
+  const assigned = new Set<string>();
+
+  for (const uid of rawA) {
+    if (participantsSet.has(uid) && !assigned.has(uid)) {
+      sideA.push(uid);
+      assigned.add(uid);
+    }
+  }
+  for (const uid of rawB) {
+    if (participantsSet.has(uid) && !assigned.has(uid)) {
+      sideB.push(uid);
+      assigned.add(uid);
+    }
+  }
+
+  const sideACap = typeof evt.MenSeats === 'number' && Number.isFinite(evt.MenSeats) ? Math.max(0, Math.floor(evt.MenSeats)) : 0;
+  const sideBCap = typeof evt.WomenSeats === 'number' && Number.isFinite(evt.WomenSeats) ? Math.max(0, Math.floor(evt.WomenSeats)) : 0;
+
+  for (const uid of participantsSet) {
+    if (assigned.has(uid)) continue;
+    const member = serverUsers.get(uid);
+    const expectedGender = pairing === 'Men + Men' ? 'Man' : 'Woman';
+    if (normalizeLaunchSeatGender(member?.gender) !== expectedGender) continue;
+    const aHasRoom = sideACap <= 0 || sideA.length < sideACap;
+    const bHasRoom = sideBCap <= 0 || sideB.length < sideBCap;
+    if (aHasRoom && (!bHasRoom || sideA.length <= sideB.length)) {
+      sideA.push(uid);
+    } else if (bHasRoom) {
+      sideB.push(uid);
+    }
+    assigned.add(uid);
+  }
+
+  return { pairing, sideA, sideB };
+}
+
+function getLaunchEventSeatSnapshot(evt: ServerLaunchEventRecord) {
+  const pairing = normalizeEventPairing(evt.EventType, evt.Pairing);
+  const isSameGender = pairing === 'Men + Men' || pairing === 'Women + Women';
+  const hasGenderSeats =
+    typeof evt.MenSeats === 'number' &&
+    Number.isFinite(evt.MenSeats) &&
+    typeof evt.WomenSeats === 'number' &&
+    Number.isFinite(evt.WomenSeats);
+  const sideASeats = hasGenderSeats ? Math.max(0, Math.floor(evt.MenSeats!)) : 0;
+  const sideBSeats = hasGenderSeats ? Math.max(0, Math.floor(evt.WomenSeats!)) : 0;
+
+  const { sideA, sideB } = getLaunchEventSideLists(evt);
+  const sideARegistered = sideA.length;
+  const sideBRegistered = sideB.length;
+
+  const menRegistered =
+    pairing === 'Men + Men'
+      ? sideARegistered + sideBRegistered
+      : pairing === 'Women + Women'
+      ? 0
+      : sideARegistered;
+  const womenRegistered =
+    pairing === 'Women + Women'
+      ? sideARegistered + sideBRegistered
+      : pairing === 'Men + Men'
+      ? 0
+      : sideBRegistered;
+
+  const totalCapacity = hasGenderSeats ? sideASeats + sideBSeats : evt.MaxParticipants;
+  const isSideAFull = hasGenderSeats && sideARegistered >= sideASeats;
+  const isSideBFull = hasGenderSeats && sideBRegistered >= sideBSeats;
+  const isMenFull = !isSameGender && isSideAFull;
+  const isWomenFull = !isSameGender && isSideBFull;
+  const isEventFull = hasGenderSeats
+    ? (isSideAFull && isSideBFull) || evt.ParticipantsList.length >= totalCapacity
+    : evt.ParticipantsList.length >= totalCapacity;
+
+  return {
+    pairing,
+    isSameGender,
+    hasGenderSeats,
+    sideASeats,
+    sideBSeats,
+    sideARegistered,
+    sideBRegistered,
+    isSideAFull,
+    isSideBFull,
+    sideA,
+    sideB,
+    menSeats: sideASeats,
+    womenSeats: sideBSeats,
+    menRegistered,
+    womenRegistered,
+    totalCapacity,
+    isMenFull,
+    isWomenFull,
+    isEventFull,
+  };
+}
+
+function enrichLaunchEventWithSeats(evt: ServerLaunchEventRecord) {
+  const snap = getLaunchEventSeatSnapshot(evt);
+  return {
+    ...evt,
+    Pairing: snap.pairing,
+    SideAParticipants: snap.sideA,
+    SideBParticipants: snap.sideB,
+    SideARegisteredCount: snap.sideARegistered,
+    SideBRegisteredCount: snap.sideBRegistered,
+    MaxParticipants: snap.totalCapacity,
+    MenRegisteredCount: snap.menRegistered,
+    WomenRegisteredCount: snap.womenRegistered,
+  };
+}
+
 // Public Launch Events (Only founder-confirmed manual events; zero auto-recurring events)
 app.get('/api/launch-events', (_req, res) => {
   const confirmed = Array.from(serverLaunchEvents.values())
     .filter(evt => evt.Confirmed === true)
-    .sort((a, b) => a.EventDate.localeCompare(b.EventDate) || a.CreatedAt - b.CreatedAt);
+    .sort((a, b) => a.EventDate.localeCompare(b.EventDate) || a.CreatedAt - b.CreatedAt)
+    .map(enrichLaunchEventWithSeats);
   return res.json({
     success: true,
     events: confirmed,
@@ -7627,9 +8189,9 @@ app.get('/api/owner/launch-events', (req, res) => {
   if (!isOwnerUser(authUser)) {
     return res.status(403).json({ success: false, error: 'Forbidden: Owner access only.' });
   }
-  const all = Array.from(serverLaunchEvents.values()).sort(
-    (a, b) => b.CreatedAt - a.CreatedAt
-  );
+  const all = Array.from(serverLaunchEvents.values())
+    .sort((a, b) => b.CreatedAt - a.CreatedAt)
+    .map(enrichLaunchEventWithSeats);
   return res.json({ success: true, events: all });
 });
 
@@ -7658,10 +8220,37 @@ app.post('/api/owner/launch-events', async (req, res) => {
     ['Straight', 'LGBTQ+', '30 & Older', 'Age-specific', 'Premium-only'].includes(body.EventType)
       ? body.EventType
       : 'Straight';
+  const pairing: ServerEventPairing = normalizeEventPairing(eventType, body.Pairing);
   const confirmed = Boolean(body.Confirmed);
   const now = Date.now();
-  const minAge = typeof body.MinAge === 'number' && body.MinAge >= 18 ? body.MinAge : eventType === '30 & Older' ? 30 : 18;
-  const maxAge = typeof body.MaxAge === 'number' && body.MaxAge >= minAge ? body.MaxAge : 65;
+  const parsedMinAge = body.MinAge !== undefined && body.MinAge !== '' ? Number(body.MinAge) : 18;
+  const parsedMaxAge = body.MaxAge !== undefined && body.MaxAge !== '' ? Number(body.MaxAge) : 99;
+  if (!Number.isFinite(parsedMinAge) || !Number.isFinite(parsedMaxAge)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Minimum Age and Maximum Age must be valid numbers.',
+    });
+  }
+  const minAge = Math.floor(parsedMinAge);
+  const maxAge = Math.floor(parsedMaxAge);
+  if (minAge < 18 || maxAge > 99 || minAge > maxAge) {
+    return res.status(400).json({
+      success: false,
+      error: 'Age range must be between 18 and 99, with Minimum Age less than or equal to Maximum Age.',
+    });
+  }
+
+  const parsedMenSeats = body.MenSeats !== undefined ? Number(body.MenSeats) : 5;
+  const parsedWomenSeats = body.WomenSeats !== undefined ? Number(body.WomenSeats) : 5;
+  const menSeats = Number.isFinite(parsedMenSeats) && parsedMenSeats >= 0 ? Math.floor(parsedMenSeats) : 5;
+  const womenSeats = Number.isFinite(parsedWomenSeats) && parsedWomenSeats >= 0 ? Math.floor(parsedWomenSeats) : 5;
+  const totalCapacity = menSeats + womenSeats;
+  if (totalCapacity < 2) {
+    return res.status(400).json({
+      success: false,
+      error: 'Total capacity must be at least 2 seats.',
+    });
+  }
 
   const newEvent: ServerLaunchEventRecord = {
     EventID: `evt_launch_${now.toString(36)}`,
@@ -7671,7 +8260,12 @@ app.post('/api/owner/launch-events', async (req, res) => {
     EventStartTime: typeof body.EventStartTime === 'string' && body.EventStartTime.trim() ? body.EventStartTime.trim() : '19:00',
     EventEndTime: typeof body.EventEndTime === 'string' && body.EventEndTime.trim() ? body.EventEndTime.trim() : '20:15',
     TimeZone: typeof body.TimeZone === 'string' && body.TimeZone.trim() ? body.TimeZone.trim() : '7:00 PM Eastern Time (America/New_York)',
-    MaxParticipants: typeof body.MaxParticipants === 'number' && body.MaxParticipants >= 2 ? Math.floor(body.MaxParticipants) : 20,
+    MaxParticipants: totalCapacity,
+    MenSeats: menSeats,
+    WomenSeats: womenSeats,
+    Pairing: pairing,
+    SideAParticipants: [],
+    SideBParticipants: [],
     ParticipantsList: [],
     EventStatus: 'Upcoming',
     RoundsGenerated: false,
@@ -7681,7 +8275,7 @@ app.post('/api/owner/launch-events', async (req, res) => {
       typeof body.Description === 'string' && body.Description.trim()
         ? body.Description.trim()
         : 'Inaugural Speed Meet Love live event. Five-minute compatible one-on-one video rounds with up to 2-minute breaks.',
-    TotalRounds: typeof body.TotalRounds === 'number' && body.TotalRounds >= 1 ? Math.floor(body.TotalRounds) : 5,
+    TotalRounds: [1, 3, 5].includes(Number(body.TotalRounds)) ? Number(body.TotalRounds) : 5,
     RoundDurationSeconds: 300,
     BreakDurationSeconds: 120,
     MinAge: minAge,
@@ -7699,7 +8293,7 @@ app.post('/api/owner/launch-events', async (req, res) => {
   // IMPORTANT: Do not send invitations or notifications when scheduling/confirming yet.
   return res.json({
     success: true,
-    event: newEvent,
+    event: enrichLaunchEventWithSeats(newEvent),
     message: confirmed
       ? `Launch event "${newEvent.EventName}" confirmed and published (no notifications sent).`
       : `Draft launch event "${newEvent.EventName}" saved privately for owner review.`,
@@ -7722,6 +8316,62 @@ app.patch('/api/owner/launch-events/:eventId', async (req, res) => {
 
   const body = req.body || {};
   const nextConfirmed = body.Confirmed !== undefined ? Boolean(body.Confirmed) : existing.Confirmed;
+  const nextEventType: ServerLaunchEventRecord['EventType'] =
+    ['Straight', 'LGBTQ+', '30 & Older', 'Age-specific', 'Premium-only'].includes(body.EventType)
+      ? (body.EventType as ServerLaunchEventRecord['EventType'])
+      : existing.EventType;
+  const nextPairing: ServerEventPairing = normalizeEventPairing(
+    nextEventType,
+    body.Pairing !== undefined ? body.Pairing : existing.Pairing
+  );
+
+  const hasSeatUpdate = body.MenSeats !== undefined || body.WomenSeats !== undefined;
+  let seatPatch: Partial<ServerLaunchEventRecord> = {};
+  if (hasSeatUpdate) {
+    const rawMen = body.MenSeats !== undefined ? Number(body.MenSeats) : (existing.MenSeats ?? 5);
+    const rawWomen = body.WomenSeats !== undefined ? Number(body.WomenSeats) : (existing.WomenSeats ?? 5);
+    const nextMenSeats = Number.isFinite(rawMen) && rawMen >= 0 ? Math.floor(rawMen) : (existing.MenSeats ?? 5);
+    const nextWomenSeats = Number.isFinite(rawWomen) && rawWomen >= 0 ? Math.floor(rawWomen) : (existing.WomenSeats ?? 5);
+    if (nextMenSeats + nextWomenSeats < 2) {
+      return res.status(400).json({
+        success: false,
+        error: 'Total capacity must be at least 2 seats.',
+      });
+    }
+    seatPatch = {
+      MenSeats: nextMenSeats,
+      WomenSeats: nextWomenSeats,
+      MaxParticipants: nextMenSeats + nextWomenSeats,
+    };
+  }
+
+  const hasAgeUpdate = body.MinAge !== undefined || body.MaxAge !== undefined;
+  let agePatch: Partial<ServerLaunchEventRecord> = {};
+  if (hasAgeUpdate) {
+    const rawMin = body.MinAge !== undefined && body.MinAge !== '' ? Number(body.MinAge) : (existing.MinAge ?? 18);
+    const rawMax = body.MaxAge !== undefined && body.MaxAge !== '' ? Number(body.MaxAge) : (existing.MaxAge ?? 99);
+    if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Minimum Age and Maximum Age must be valid numbers.',
+      });
+    }
+    const nextMinAge = Math.floor(rawMin);
+    const nextMaxAge = Math.floor(rawMax);
+    if (nextMinAge < 18 || nextMaxAge > 99 || nextMinAge > nextMaxAge) {
+      return res.status(400).json({
+        success: false,
+        error: 'Age range must be between 18 and 99, with Minimum Age less than or equal to Maximum Age.',
+      });
+    }
+    agePatch = {
+      MinAge: nextMinAge,
+      MaxAge: nextMaxAge,
+      AgeRangeCustomized: true,
+    };
+  }
+
+  const hasDetailUpdates = Object.keys(body).some(k => k !== 'Confirmed');
   const updated: ServerLaunchEventRecord = {
     ...existing,
     ...(typeof body.EventName === 'string' && body.EventName.trim() ? { EventName: body.EventName.trim() } : {}),
@@ -7729,9 +8379,15 @@ app.patch('/api/owner/launch-events/:eventId', async (req, res) => {
     ...(typeof body.EventStartTime === 'string' && body.EventStartTime.trim() ? { EventStartTime: body.EventStartTime.trim() } : {}),
     ...(typeof body.EventEndTime === 'string' && body.EventEndTime.trim() ? { EventEndTime: body.EventEndTime.trim() } : {}),
     ...(typeof body.TimeZone === 'string' && body.TimeZone.trim() ? { TimeZone: body.TimeZone.trim() } : {}),
+    ...(typeof body.LocationName === 'string' && body.LocationName.trim() ? { LocationName: body.LocationName.trim() } : {}),
     ...(body.DayOfWeek === 'Friday' || body.DayOfWeek === 'Saturday' || body.DayOfWeek === 'Sunday' ? { DayOfWeek: body.DayOfWeek } : {}),
+    EventType: nextEventType,
+    Pairing: nextPairing,
     ...(typeof body.Description === 'string' ? { Description: body.Description.trim() } : {}),
-    ...(typeof body.MaxParticipants === 'number' && body.MaxParticipants >= 2 ? { MaxParticipants: Math.floor(body.MaxParticipants) } : {}),
+    ...(!hasSeatUpdate && typeof body.MaxParticipants === 'number' && body.MaxParticipants >= 2 ? { MaxParticipants: Math.floor(body.MaxParticipants) } : {}),
+    ...seatPatch,
+    ...agePatch,
+    ...([1, 3, 5].includes(Number(body.TotalRounds)) ? { TotalRounds: Number(body.TotalRounds) } : {}),
     Confirmed: nextConfirmed,
     ConfirmedAt: nextConfirmed ? (existing.ConfirmedAt || Date.now()) : null,
   };
@@ -7741,8 +8397,10 @@ app.patch('/api/owner/launch-events/:eventId', async (req, res) => {
   // IMPORTANT: Do not send invitations or notifications yet.
   return res.json({
     success: true,
-    event: updated,
-    message: nextConfirmed
+    event: enrichLaunchEventWithSeats(updated),
+    message: hasDetailUpdates
+      ? `Launch event "${updated.EventName}" updated.`
+      : nextConfirmed
       ? `Launch event "${updated.EventName}" confirmed (no notifications sent).`
       : `Launch event "${updated.EventName}" moved back to private draft.`,
   });
@@ -7783,7 +8441,9 @@ app.post('/api/launch-events/:eventId/register', async (req, res) => {
     return res.status(403).json({
       success: false,
       code: 'PREMIUM_PLUS_REQUIRED',
-      error: 'Event membership coming soon.',
+      error: isHolidayPremiumPlusPromoActive() && user.emailVerified !== true
+        ? 'Please verify your email to unlock your free Dec 13–27 Premium Plus access.'
+        : (access.reason || 'Live speed dating requires an active Premium Plus ($14.99/mo) membership.'),
     });
   }
   if ((evt.EventType === '30 & Older' || evt.MinAge >= 30) && (!user.age || user.age < 30)) {
@@ -7793,17 +8453,128 @@ app.post('/api/launch-events/:eventId/register', async (req, res) => {
     });
   }
   if (evt.ParticipantsList.includes(user.userId)) {
-    return res.json({ success: true, event: evt, alreadyRegistered: true });
+    return res.json({ success: true, event: enrichLaunchEventWithSeats(evt), alreadyRegistered: true });
   }
-  if (evt.ParticipantsList.length >= evt.MaxParticipants) {
-    return res.status(400).json({ success: false, error: 'Event is full.' });
+  const seatSnapshot = getLaunchEventSeatSnapshot(evt);
+  const userSeatGender = normalizeLaunchSeatGender(user.gender);
+  if (seatSnapshot.isEventFull) {
+    return res.status(400).json({
+      success: false,
+      code: 'EVENT_FULL',
+      error: 'This event is full',
+      event: enrichLaunchEventWithSeats(evt),
+    });
   }
+
+  let nextSideA = [...seatSnapshot.sideA];
+  let nextSideB = [...seatSnapshot.sideB];
+
+  if (seatSnapshot.pairing === 'Men + Men') {
+    if (userSeatGender !== 'Man') {
+      return res.status(403).json({
+        success: false,
+        code: 'GENDER_MISMATCH',
+        error: 'This event is for men only (Men + Men pairing).',
+        event: enrichLaunchEventWithSeats(evt),
+      });
+    }
+    const requestedSide = req.body?.side === 'A' || req.body?.side === 'B' ? req.body.side : null;
+    let chosenSide: 'A' | 'B';
+    if (requestedSide === 'A') {
+      if (seatSnapshot.isSideAFull) {
+        return res.status(400).json({
+          success: false,
+          code: 'SIDE_A_FULL',
+          error: "Men's seats (Side A) full",
+          event: enrichLaunchEventWithSeats(evt),
+        });
+      }
+      chosenSide = 'A';
+    } else if (requestedSide === 'B') {
+      if (seatSnapshot.isSideBFull) {
+        return res.status(400).json({
+          success: false,
+          code: 'SIDE_B_FULL',
+          error: "Men's seats (Side B) full",
+          event: enrichLaunchEventWithSeats(evt),
+        });
+      }
+      chosenSide = 'B';
+    } else if (!seatSnapshot.isSideAFull && (seatSnapshot.isSideBFull || seatSnapshot.sideARegistered <= seatSnapshot.sideBRegistered)) {
+      chosenSide = 'A';
+    } else {
+      chosenSide = 'B';
+    }
+    if (chosenSide === 'A') nextSideA.push(user.userId);
+    else nextSideB.push(user.userId);
+  } else if (seatSnapshot.pairing === 'Women + Women') {
+    if (userSeatGender !== 'Woman') {
+      return res.status(403).json({
+        success: false,
+        code: 'GENDER_MISMATCH',
+        error: 'This event is for women only (Women + Women pairing).',
+        event: enrichLaunchEventWithSeats(evt),
+      });
+    }
+    const requestedSide = req.body?.side === 'A' || req.body?.side === 'B' ? req.body.side : null;
+    let chosenSide: 'A' | 'B';
+    if (requestedSide === 'A') {
+      if (seatSnapshot.isSideAFull) {
+        return res.status(400).json({
+          success: false,
+          code: 'SIDE_A_FULL',
+          error: "Women's seats (Side A) full",
+          event: enrichLaunchEventWithSeats(evt),
+        });
+      }
+      chosenSide = 'A';
+    } else if (requestedSide === 'B') {
+      if (seatSnapshot.isSideBFull) {
+        return res.status(400).json({
+          success: false,
+          code: 'SIDE_B_FULL',
+          error: "Women's seats (Side B) full",
+          event: enrichLaunchEventWithSeats(evt),
+        });
+      }
+      chosenSide = 'B';
+    } else if (!seatSnapshot.isSideAFull && (seatSnapshot.isSideBFull || seatSnapshot.sideARegistered <= seatSnapshot.sideBRegistered)) {
+      chosenSide = 'A';
+    } else {
+      chosenSide = 'B';
+    }
+    if (chosenSide === 'A') nextSideA.push(user.userId);
+    else nextSideB.push(user.userId);
+  } else {
+    if (seatSnapshot.hasGenderSeats && userSeatGender === 'Man' && seatSnapshot.isMenFull) {
+      return res.status(400).json({
+        success: false,
+        code: 'MEN_SEATS_FULL',
+        error: "Men's seats full",
+        event: enrichLaunchEventWithSeats(evt),
+      });
+    }
+    if (seatSnapshot.hasGenderSeats && userSeatGender === 'Woman' && seatSnapshot.isWomenFull) {
+      return res.status(400).json({
+        success: false,
+        code: 'WOMEN_SEATS_FULL',
+        error: "Women's seats full",
+        event: enrichLaunchEventWithSeats(evt),
+      });
+    }
+    if (userSeatGender === 'Man') nextSideA.push(user.userId);
+    else if (userSeatGender === 'Woman') nextSideB.push(user.userId);
+  }
+
   const updated: ServerLaunchEventRecord = {
     ...evt,
+    Pairing: seatSnapshot.pairing,
+    SideAParticipants: Array.from(new Set(nextSideA)),
+    SideBParticipants: Array.from(new Set(nextSideB)),
     ParticipantsList: [...evt.ParticipantsList, user.userId],
   };
   await saveLaunchEventToDurableDatabase(updated);
-  return res.json({ success: true, event: updated });
+  return res.json({ success: true, event: enrichLaunchEventWithSeats(updated) });
 });
 
 app.post('/api/launch-events/:eventId/leave', async (req, res) => {
@@ -7818,9 +8589,11 @@ app.post('/api/launch-events/:eventId/leave', async (req, res) => {
   const updated: ServerLaunchEventRecord = {
     ...evt,
     ParticipantsList: evt.ParticipantsList.filter(id => id !== authUser.userId),
+    SideAParticipants: (evt.SideAParticipants || []).filter(id => id !== authUser.userId),
+    SideBParticipants: (evt.SideBParticipants || []).filter(id => id !== authUser.userId),
   };
   await saveLaunchEventToDurableDatabase(updated);
-  return res.json({ success: true, event: updated });
+  return res.json({ success: true, event: enrichLaunchEventWithSeats(updated) });
 });
 
 // API: Verify Stripe Prices Against Configured Stripe Account & Mode
@@ -8800,6 +9573,196 @@ function saveConsentToDisk() {
 
 loadConsentFromDisk();
 
+// Server-authoritative per-event pairing history so the same two members are never paired twice in one event
+const PAIR_HISTORY_FILE = path.join(DATA_DIR, 'event_pair_history.json');
+// eventId -> Set<string> where entry is JSON.stringify([userA, userB].sort())
+const eventPairHistory = new Map<string, Set<string>>();
+// eventId -> Map<userId, { userId, gender, interestedIn, age }> for active deadlock-avoiding rotation
+const eventParticipantProfiles = new Map<
+  string,
+  Map<string, { userId: string; gender: string; interestedIn: string; age: number }>
+>();
+// eventId -> Set<userId> who explicitly left the event (cleared if they rejoin queue)
+const eventLeftUsers = new Map<string, Set<string>>();
+const PAIR_LOOKAHEAD_GRACE_MS = 12000;
+
+function makeCanonicalPairKey(userA: string, userB: string): string {
+  return JSON.stringify([userA, userB].sort());
+}
+
+function loadPairHistoryFromDisk() {
+  try {
+    ensureStorageDirectory();
+    if (fs.existsSync(PAIR_HISTORY_FILE)) {
+      const data = fs.readFileSync(PAIR_HISTORY_FILE, 'utf-8');
+      const parsed = JSON.parse(data);
+      if (typeof parsed === 'object' && parsed !== null) {
+        for (const [evtId, pairs] of Object.entries(parsed)) {
+          if (Array.isArray(pairs)) {
+            const set = new Set<string>();
+            for (const pair of pairs) {
+              if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+                set.add(makeCanonicalPairKey(pair[0], pair[1]));
+              }
+            }
+            if (set.size > 0) {
+              eventPairHistory.set(evtId, set);
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to load event pair history from disk:', err);
+  }
+}
+
+function savePairHistoryToDisk() {
+  try {
+    ensureStorageDirectory();
+    const serialized: Record<string, [string, string][]> = {};
+    for (const [evtId, set] of eventPairHistory.entries()) {
+      const pairs: [string, string][] = [];
+      for (const key of set.values()) {
+        try {
+          const parsed = JSON.parse(key);
+          if (Array.isArray(parsed) && parsed.length === 2) {
+            pairs.push([parsed[0], parsed[1]]);
+          }
+        } catch {}
+      }
+      if (pairs.length > 0) {
+        serialized[evtId] = pairs;
+      }
+    }
+    fs.writeFileSync(PAIR_HISTORY_FILE, JSON.stringify(serialized, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Failed to save event pair history to disk:', err);
+  }
+}
+
+function hasDatedInEvent(eventId: string, userA: string, userB: string): boolean {
+  if (!eventId || !userA || !userB || userA === userB) return false;
+  return Boolean(eventPairHistory.get(eventId)?.has(makeCanonicalPairKey(userA, userB)));
+}
+
+function recordEventPair(eventId: string, userA: string, userB: string): void {
+  if (!eventId || !userA || !userB || userA === userB) return;
+  let set = eventPairHistory.get(eventId);
+  if (!set) {
+    set = new Set<string>();
+    eventPairHistory.set(eventId, set);
+  }
+  const key = makeCanonicalPairKey(userA, userB);
+  if (!set.has(key)) {
+    set.add(key);
+    savePairHistoryToDisk();
+  }
+}
+
+function clearEventPairHistory(eventId: string, userId?: string): void {
+  if (!userId) {
+    eventPairHistory.delete(eventId);
+    eventParticipantProfiles.delete(eventId);
+    eventLeftUsers.delete(eventId);
+  } else {
+    const set = eventPairHistory.get(eventId);
+    if (set) {
+      for (const key of Array.from(set.values())) {
+        try {
+          const pair = JSON.parse(key);
+          if (Array.isArray(pair) && (pair[0] === userId || pair[1] === userId)) {
+            set.delete(key);
+          }
+        } catch {}
+      }
+      if (set.size === 0) {
+        eventPairHistory.delete(eventId);
+      }
+    }
+    eventParticipantProfiles.get(eventId)?.delete(userId);
+    eventLeftUsers.get(eventId)?.delete(userId);
+  }
+  savePairHistoryToDisk();
+}
+
+function markUserLeftEvent(eventId: string, userId: string): void {
+  let left = eventLeftUsers.get(eventId);
+  if (!left) {
+    left = new Set<string>();
+    eventLeftUsers.set(eventId, left);
+  }
+  left.add(userId);
+}
+
+// Compute maximum cardinality matching on small active event rosters (bounded step budget)
+// so greedy arrival order in Round 2 of a 3v3 event never traps the final pair in a repeat date.
+function computeMaxUnseenMatchingSize(
+  participantIds: string[],
+  canPair: (a: string, b: string) => boolean
+): number {
+  const n = participantIds.length;
+  if (n < 2) return 0;
+
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (canPair(participantIds[i], participantIds[j])) {
+        adj[i].push(j);
+        adj[j].push(i);
+      }
+    }
+  }
+
+  const used = new Array<boolean>(n).fill(false);
+  let best = 0;
+  let steps = 0;
+  const maxSteps = 2000;
+
+  const search = (matched: number, remaining: number) => {
+    if (matched > best) best = matched;
+    if (matched + Math.floor(remaining / 2) <= best) return;
+    if (++steps > maxSteps) return;
+
+    let pick = -1;
+    let minDeg = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue;
+      let deg = 0;
+      for (const nb of adj[i]) {
+        if (!used[nb]) deg++;
+      }
+      if (deg === 0) {
+        used[i] = true;
+        search(matched, remaining - 1);
+        used[i] = false;
+        return;
+      }
+      if (deg < minDeg) {
+        minDeg = deg;
+        pick = i;
+      }
+    }
+
+    if (pick === -1) return;
+    used[pick] = true;
+    for (const nb of adj[pick]) {
+      if (used[nb]) continue;
+      used[nb] = true;
+      search(matched + 1, remaining - 2);
+      used[nb] = false;
+      if (matched + Math.floor(remaining / 2) <= best || steps > maxSteps) break;
+    }
+    search(matched, remaining - 1);
+    used[pick] = false;
+  };
+
+  search(0, n);
+  return best;
+}
+
+loadPairHistoryFromDisk();
+
 // Authorized developer & QA staging accounts (server-authoritative whitelist)
 // Restricts the on-demand 2-person staging test strictly to verified test accounts
 const AUTHORIZED_STAGING_ACCOUNTS = new Set([
@@ -8820,6 +9783,7 @@ interface QueueDater {
   isRegistered: boolean;
   roundIndex: number;
   isReady: boolean;
+  queuedAt: number;
   lastPing: number;
 }
 
@@ -8899,7 +9863,7 @@ const handleMatchQueue = (req: express.Request, res: express.Response) => {
         error: 'Access denied: Live speed dating requires an active Premium Plus membership.',
       });
     }
-    } else if (!isFreeDuringLaunch() && tier !== 'Premium Plus') {
+    } else if (!isFreeDuringLaunch() && !isHolidayPremiumPlusPromoActive() && tier !== 'Premium Plus') {
       return res.status(403).json({
         success: false,
         code: 'PREMIUM_PLUS_REQUIRED',
@@ -8952,20 +9916,33 @@ const handleMatchQueue = (req: express.Request, res: express.Response) => {
   }
 
   const queue = liveEventQueues.get(eventId)!;
+  const existingEntry = queue.get(userId);
+  const resolvedProfile = {
+    userId,
+    gender: targetUser?.gender || gender,
+    interestedIn: targetUser?.interestedIn || interestedIn,
+    age: targetUser?.age ?? userAge,
+  };
   const currentDater: QueueDater = {
     userId,
     userName,
     userAge,
-    gender,
-    interestedIn,
+    gender: resolvedProfile.gender,
+    interestedIn: resolvedProfile.interestedIn,
     tier,
     isRegistered,
     roundIndex,
     isReady: Boolean(isReady),
-    lastPing: Date.now(),
+    queuedAt: existingEntry && existingEntry.roundIndex === roundIndex ? existingEntry.queuedAt : now,
+    lastPing: now,
   };
 
   queue.set(userId, currentDater);
+  eventLeftUsers.get(eventId)?.delete(userId);
+  if (!eventParticipantProfiles.has(eventId)) {
+    eventParticipantProfiles.set(eventId, new Map());
+  }
+  eventParticipantProfiles.get(eventId)!.set(userId, resolvedProfile);
 
   // If user is not yet ready, remain in waiting state
   if (!isReady) {
@@ -8976,93 +9953,20 @@ const handleMatchQueue = (req: express.Request, res: express.Response) => {
     });
   }
 
-  // Search queue for an eligible AND compatible partner who is also ready
-  const launchEventRecord = serverLaunchEvents.get(eventId);
-  let matchedPartner: QueueDater | null = null;
-  for (const [candidateId, candidate] of queue.entries()) {
-    if (candidateId === userId) continue;
-    if (!candidate.isReady) continue;
-    if (candidate.roundIndex !== roundIndex) continue;
-
-    if (isStagingEvent) {
-      // In staging event, pair with another authorized developer account
-      if (AUTHORIZED_STAGING_ACCOUNTS.has(candidateId)) {
-        matchedPartner = candidate;
-        break;
-      }
-    } else {
-      // General speed dating: strictly require mutually compatible consenting daters
-      const isCompatible = areParticipantsCompatible(
-        {
-          userId,
-          gender: targetUser?.gender || gender,
-          interestedIn: targetUser?.interestedIn || interestedIn,
-          age: targetUser?.age ?? userAge,
-        },
-        {
-          userId: candidate.userId,
-          gender: serverUsers.get(candidate.userId)?.gender || candidate.gender,
-          interestedIn: serverUsers.get(candidate.userId)?.interestedIn || candidate.interestedIn,
-          age: serverUsers.get(candidate.userId)?.age ?? candidate.userAge,
-        },
-        {
-          eventType: launchEventRecord?.EventType || req.body?.eventType,
-          minAge: launchEventRecord?.MinAge,
-        }
-      );
-      if (isCompatible) {
-        matchedPartner = candidate;
-        break;
-      }
-    }
-  }
-
-  if (matchedPartner) {
-    // Both daters are authenticated, registered, Premium Plus, compatible, and mutually ready!
-    const sortedPair = [userId, matchedPartner.userId].sort().join('_');
-    const matchId = `${eventId}_r${roundIndex}_${sortedPair}`;
-    const roomName = `sml_${eventId}_r${roundIndex}_${sortedPair}`;
-
-    const newMatch: StagedMatch = {
-      matchId,
-      eventId,
-      roundIndex,
-      userA: currentDater,
-      userB: matchedPartner,
-      roomName,
-      matchedAt: Date.now(),
-      expiresAt: Date.now() + 420 * 1000,
-    };
-
-    liveActiveMatches.set(matchId, newMatch);
-
-    // Record mutual consent in roundConsentStore
-    const roomKey = `${eventId}_r${roundIndex}`;
-    if (!roundConsentStore.has(roomKey)) {
-      roundConsentStore.set(roomKey, new Map());
-    }
-    const rMap = roundConsentStore.get(roomKey)!;
-    rMap.set(userId, { isReady: true, timestamp: Date.now() });
-    rMap.set(matchedPartner.userId, { isReady: true, timestamp: Date.now() });
-
-    // Initialize server-authoritative shared round timer for this exact pair (fresh 5-minute round)
-    getOrCreateSharedRound(eventId, roundIndex, userId, matchedPartner.userId, 300, 120, 'production', true);
-
-    // Remove from queue since they are now actively paired
-    queue.delete(userId);
-    queue.delete(matchedPartner.userId);
-
+  const newMatch = tryPairQueuedUser(eventId, userId, roundIndex, req.body?.eventType);
+  if (newMatch) {
+    const partner = newMatch.userA.userId === userId ? newMatch.userB : newMatch.userA;
     return res.json({
       success: true,
       status: 'matched',
-      matchId,
-      roomName,
-      roundIndex,
+      matchId: newMatch.matchId,
+      roomName: newMatch.roomName,
+      roundIndex: newMatch.roundIndex,
       partner: {
-        userId: matchedPartner.userId,
-        userName: matchedPartner.userName,
-        userAge: matchedPartner.userAge,
-        gender: matchedPartner.gender,
+        userId: partner.userId,
+        userName: partner.userName,
+        userAge: partner.userAge,
+        gender: partner.gender,
       },
     });
   }
@@ -9073,6 +9977,176 @@ const handleMatchQueue = (req: express.Request, res: express.Response) => {
     message: 'Waiting for a compatible participant',
   });
 };
+
+function tryPairQueuedUser(
+  eventId: string,
+  userId: string,
+  roundIndex: number,
+  fallbackEventType?: string
+): StagedMatch | null {
+  const queue = liveEventQueues.get(eventId);
+  if (!queue) return null;
+  const currentDater = queue.get(userId);
+  if (!currentDater || !currentDater.isReady || currentDater.roundIndex !== roundIndex) return null;
+
+  const isStagingEvent = eventId === 'evt_staging_dev' || eventId.startsWith('evt_staging_');
+  const launchEventRecord = serverLaunchEvents.get(eventId);
+  const now = Date.now();
+  const eventTypeOpt = launchEventRecord?.EventType || fallbackEventType;
+  const minAgeOpt = launchEventRecord?.MinAge;
+  const launchSideLists = launchEventRecord ? getLaunchEventSideLists(launchEventRecord) : null;
+  const pairingOpt = launchSideLists?.pairing;
+  const sideASet = launchSideLists ? new Set(launchSideLists.sideA) : undefined;
+  const sideBSet = launchSideLists ? new Set(launchSideLists.sideB) : undefined;
+
+  const getProfile = (uid: string) => {
+    const srv = serverUsers.get(uid);
+    const q = queue.get(uid);
+    const cached = eventParticipantProfiles.get(eventId)?.get(uid);
+    if (srv) {
+      return {
+        userId: uid,
+        gender: srv.gender || q?.gender || cached?.gender || 'Woman',
+        interestedIn: srv.interestedIn || q?.interestedIn || cached?.interestedIn || 'Men',
+        age: srv.age ?? q?.userAge ?? cached?.age ?? 25,
+      };
+    }
+    if (q) {
+      return { userId: uid, gender: q.gender, interestedIn: q.interestedIn, age: q.userAge };
+    }
+    return cached || null;
+  };
+
+  const canPairUnseen = (uidA: string, uidB: string): boolean => {
+    if (uidA === uidB) return false;
+    if (hasDatedInEvent(eventId, uidA, uidB)) return false;
+    const pA = getProfile(uidA);
+    const pB = getProfile(uidB);
+    if (!pA || !pB) return false;
+    return areParticipantsCompatible(pA, pB, {
+      eventType: eventTypeOpt,
+      minAge: minAgeOpt,
+      pairing: pairingOpt,
+      sideA: sideASet,
+      sideB: sideBSet,
+    });
+  };
+
+  const eligibleCandidates: QueueDater[] = [];
+  for (const [candidateId, candidate] of queue.entries()) {
+    if (candidateId === userId) continue;
+    if (!candidate.isReady) continue;
+    if (candidate.roundIndex !== roundIndex) continue;
+
+    if (isStagingEvent) {
+      if (AUTHORIZED_STAGING_ACCOUNTS.has(candidateId)) {
+        eligibleCandidates.push(candidate);
+      }
+    } else if (canPairUnseen(userId, candidateId)) {
+      eligibleCandidates.push(candidate);
+    }
+  }
+
+  // Prefer longest-waiting eligible partner first (and in staging, prefer unseen partners first)
+  eligibleCandidates.sort((a, b) => {
+    if (isStagingEvent) {
+      const aSeen = hasDatedInEvent(eventId, userId, a.userId) ? 1 : 0;
+      const bSeen = hasDatedInEvent(eventId, userId, b.userId) ? 1 : 0;
+      if (aSeen !== bSeen) return aSeen - bSeen;
+    }
+    return a.queuedAt - b.queuedAt;
+  });
+
+  let matchedPartner: QueueDater | null = null;
+  if (isStagingEvent) {
+    matchedPartner = eligibleCandidates[0] || null;
+  } else if (eligibleCandidates.length > 0) {
+    // Collect active unmatched participants for this event & round to avoid stranding the last pair with a repeat
+    const alreadyMatchedInRound = new Set<string>();
+    for (const [mId, match] of liveActiveMatches.entries()) {
+      if (now >= match.expiresAt) {
+        liveActiveMatches.delete(mId);
+        continue;
+      }
+      if (match.eventId === eventId && match.roundIndex === roundIndex) {
+        alreadyMatchedInRound.add(match.userA.userId);
+        alreadyMatchedInRound.add(match.userB.userId);
+      }
+    }
+    const leftSet = eventLeftUsers.get(eventId);
+    const activeUnmatchedSet = new Set<string>();
+    for (const [uid, dater] of queue.entries()) {
+      if (dater.roundIndex === roundIndex && !alreadyMatchedInRound.has(uid)) {
+        activeUnmatchedSet.add(uid);
+      }
+    }
+    const knownProfiles = eventParticipantProfiles.get(eventId);
+    if (knownProfiles) {
+      for (const uid of knownProfiles.keys()) {
+        if (alreadyMatchedInRound.has(uid)) continue;
+        if (leftSet?.has(uid)) continue;
+        if (getRoundRemovalRecord(eventId, roundIndex, uid)) continue;
+        activeUnmatchedSet.add(uid);
+      }
+    }
+
+    const activeUnmatchedIds = Array.from(activeUnmatchedSet);
+    if (activeUnmatchedIds.length >= 4 && activeUnmatchedIds.length <= 24) {
+      const baselineMax = computeMaxUnseenMatchingSize(activeUnmatchedIds, canPairUnseen);
+      const safeCandidate = eligibleCandidates.find(candidate => {
+        const remaining = activeUnmatchedIds.filter(id => id !== userId && id !== candidate.userId);
+        return 1 + computeMaxUnseenMatchingSize(remaining, canPairUnseen) >= baselineMax;
+      });
+      if (safeCandidate) {
+        matchedPartner = safeCandidate;
+      } else if (now - eligibleCandidates[0].queuedAt >= PAIR_LOOKAHEAD_GRACE_MS) {
+        // Grace period elapsed (e.g. another participant dropped offline); still strictly non-repeating
+        matchedPartner = eligibleCandidates[0];
+      }
+    } else {
+      matchedPartner = eligibleCandidates[0];
+    }
+  }
+
+  if (!matchedPartner) return null;
+
+  const sortedPair = [userId, matchedPartner.userId].sort().join('_');
+  const matchId = `${eventId}_r${roundIndex}_${sortedPair}`;
+  const roomName = `sml_${eventId}_r${roundIndex}_${sortedPair}`;
+
+  const newMatch: StagedMatch = {
+    matchId,
+    eventId,
+    roundIndex,
+    userA: currentDater,
+    userB: matchedPartner,
+    roomName,
+    matchedAt: now,
+    expiresAt: now + 420 * 1000,
+  };
+
+  liveActiveMatches.set(matchId, newMatch);
+  recordEventPair(eventId, userId, matchedPartner.userId);
+
+  // Record mutual consent in roundConsentStore
+  const roomKey = `${eventId}_r${roundIndex}`;
+  if (!roundConsentStore.has(roomKey)) {
+    roundConsentStore.set(roomKey, new Map());
+  }
+  const rMap = roundConsentStore.get(roomKey)!;
+  rMap.set(userId, { isReady: true, timestamp: now });
+  rMap.set(matchedPartner.userId, { isReady: true, timestamp: now });
+  saveConsentToDisk();
+
+  // Initialize server-authoritative shared round timer for this exact pair (fresh 5-minute round)
+  getOrCreateSharedRound(eventId, roundIndex, userId, matchedPartner.userId, 300, 120, 'production', true);
+
+  // Remove from queue since they are now actively paired
+  queue.delete(userId);
+  queue.delete(matchedPartner.userId);
+
+  return newMatch;
+}
 
 app.post('/api/events/:eventId/match-queue', handleMatchQueue);
 app.post('/api/events/:eventId/matchmaking', handleMatchQueue);
@@ -9103,6 +10177,25 @@ app.get('/api/events/:eventId/match-status/:userId', (req, res) => {
         },
       });
     }
+  }
+
+  // Re-evaluate queued pairing during polling (e.g., if lookahead grace window elapsed)
+  const lateMatch = tryPairQueuedUser(eventId, userId, roundIndex);
+  if (lateMatch) {
+    const partner = lateMatch.userA.userId === userId ? lateMatch.userB : lateMatch.userA;
+    return res.json({
+      success: true,
+      status: 'matched',
+      matchId: lateMatch.matchId,
+      roomName: lateMatch.roomName,
+      roundIndex: lateMatch.roundIndex,
+      partner: {
+        userId: partner.userId,
+        userName: partner.userName,
+        userAge: partner.userAge,
+        gender: partner.gender,
+      },
+    });
   }
 
   const q = liveEventQueues.get(eventId);
@@ -9274,7 +10367,7 @@ app.post('/api/livekit/token', async (req, res) => {
             error: 'Access denied: Second Chance live video dates require an active Premium Plus membership ($14.99/mo).',
           });
         }
-      } else if (!isFreeDuringLaunch() && tier && tier !== 'Premium Plus') {
+      } else if (!isFreeDuringLaunch() && !isHolidayPremiumPlusPromoActive() && tier && tier !== 'Premium Plus') {
         return res.status(403).json({
           success: false,
           code: 'PREMIUM_PLUS_REQUIRED',
@@ -9417,7 +10510,7 @@ app.post('/api/livekit/token', async (req, res) => {
           error: 'Access denied: Live speed-dating video calls require an active Premium Plus membership.',
         });
       }
-    } else if (!isFreeDuringLaunch() && tier && tier !== 'Premium Plus') {
+    } else if (!isFreeDuringLaunch() && !isHolidayPremiumPlusPromoActive() && tier && tier !== 'Premium Plus') {
       return res.status(403).json({
         success: false,
         code: 'PREMIUM_PLUS_REQUIRED',
@@ -9472,9 +10565,13 @@ app.post('/api/livekit/token', async (req, res) => {
         });
       }
 
+      const launchSideLists = launchEvt ? getLaunchEventSideLists(launchEvt) : null;
       const compatible = areParticipantsCompatible(resolvedUser, resolvedPartner, {
         eventType: launchEvt?.EventType || eventType,
         minAge: launchEvt?.MinAge,
+        pairing: launchSideLists?.pairing,
+        sideA: launchSideLists ? new Set(launchSideLists.sideA) : undefined,
+        sideB: launchSideLists ? new Set(launchSideLists.sideB) : undefined,
       });
       if (!compatible) {
         return res.status(403).json({
@@ -9576,6 +10673,9 @@ app.post('/api/livekit/token', async (req, res) => {
     }
 
     // All security checks passed. Generate LiveKit room token bound to active speed date
+    if (!isStagingEvent) {
+      recordEventPair(eventId, userId, partnerId);
+    }
     const sortedDaterIds = [userId, partnerId].sort().join('_');
     const roomName = `sml_${eventId}_r${roundIndex}_${sortedDaterIds}`;
     // Token TTL: 900s (15 minutes). Prevents premature WebSocket signal termination

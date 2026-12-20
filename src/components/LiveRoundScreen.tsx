@@ -66,9 +66,9 @@ export const LiveRoundScreen: React.FC = () => {
     clearLiveSession,
     syncLiveSessionFromServer,
     appMode,
-    repairEventRounds,
     serverTimeOffset,
     isOwner,
+    premiumPlusPromoActive,
   } = useApp();
 
   if (!currentUser) {
@@ -79,7 +79,37 @@ export const LiveRoundScreen: React.FC = () => {
 
   const activeEvent = events.find(e => e.EventID === selectedEventId) || events[0];
   const isStaging = activeEvent.EventID === 'evt_staging_dev' || activeEvent.EventID.startsWith('evt_staging_');
-  const targetTotalRounds = Math.max(activeEvent.TotalRounds || 5, 5);
+  const targetTotalRounds = activeEvent.TotalRounds || 5;
+
+  // Server-assigned partner per round (from /match-queue or /match-status) so pairings match across devices
+  const [serverMatchedPartners, setServerMatchedPartners] = useState<Record<number, string>>(() => {
+    if (
+      liveSession &&
+      liveSession.eventId === activeEvent.EventID &&
+      typeof liveSession.roundIndex === 'number' &&
+      liveSession.partnerId
+    ) {
+      return { [liveSession.roundIndex]: liveSession.partnerId };
+    }
+    return {};
+  });
+  const serverMatchedPartnersRef = useRef<Record<number, string>>(serverMatchedPartners);
+  useEffect(() => {
+    serverMatchedPartnersRef.current = serverMatchedPartners;
+  }, [serverMatchedPartners]);
+
+  useEffect(() => {
+    if (
+      liveSession &&
+      liveSession.eventId === activeEvent.EventID &&
+      typeof liveSession.roundIndex === 'number' &&
+      liveSession.partnerId
+    ) {
+      setServerMatchedPartners({ [liveSession.roundIndex]: liveSession.partnerId });
+    } else {
+      setServerMatchedPartners({});
+    }
+  }, [activeEvent.EventID]);
 
   // Find rounds for active event that involve the current user
   const userEventRounds = rounds.filter(
@@ -87,23 +117,17 @@ export const LiveRoundScreen: React.FC = () => {
   );
   const rawEventRounds = userEventRounds.length > 0 ? userEventRounds : rounds.filter(r => r.EventID === activeEvent.EventID);
 
-  // Auto-repair missing round slots if fewer than targetTotalRounds (e.g. 3-round sessions repaired to 5)
-  useEffect(() => {
-    if (activeEvent && rawEventRounds.length < targetTotalRounds) {
-      repairEventRounds(activeEvent.EventID);
-    }
-  }, [activeEvent.EventID, rawEventRounds.length, targetTotalRounds, repairEventRounds]);
-
   const eventRounds = rawEventRounds.length > 0
-    ? [...rawEventRounds].sort((a, b) => a.RoundNumber - b.RoundNumber)
+    ? [...rawEventRounds].sort((a, b) => a.RoundNumber - b.RoundNumber).slice(0, targetTotalRounds)
     : [];
   const currentRound = eventRounds[activeRoundIndex] || eventRounds[0];
 
   const isUserA = currentRound ? currentRound.UserA === currentUser.UserID : true;
   const defaultStagingPartnerId = currentUser.UserID === 'usr_kristy' ? 'usr_me' : 'usr_kristy';
-  const partnerId = currentRound
+  const serverAssignedPartnerId = serverMatchedPartners[activeRoundIndex] || '';
+  const partnerId = serverAssignedPartnerId || (currentRound
     ? (isUserA ? currentRound.UserB : currentRound.UserA)
-    : (isStaging ? defaultStagingPartnerId : (appMode === 'demonstration' ? 'usr_02' : ''));
+    : (isStaging ? defaultStagingPartnerId : (appMode === 'demonstration' ? 'usr_02' : '')));
 
   // In production mode: NEVER invent participants and NEVER pair incompatible partners!
   // Partner must be an actual found user who is either an authorized staging partner or compatible & registered in the event
@@ -952,7 +976,7 @@ export const LiveRoundScreen: React.FC = () => {
 
     let isMounted = true;
     const currentRoundIdx = activeRoundIndex;
-    const totalEventRounds = Math.max(5, eventRounds.length);
+    const totalEventRounds = targetTotalRounds;
 
     if (currentRoundIdx >= totalEventRounds) {
       clearLiveSession();
@@ -969,19 +993,28 @@ export const LiveRoundScreen: React.FC = () => {
     }
 
     const currentTargetRound = eventRounds[currentRoundIdx];
-    const targetPartnerId = currentTargetRound ? (currentTargetRound.UserA === currentUser.UserID ? currentTargetRound.UserB : currentTargetRound.UserA) : '';
+    const targetPartnerId = serverMatchedPartnersRef.current[currentRoundIdx] || (currentTargetRound ? (currentTargetRound.UserA === currentUser.UserID ? currentTargetRound.UserB : currentTargetRound.UserA) : '');
     const targetPartner = users.find(u => u.UserID === targetPartnerId);
 
     // Poll server matchmaking / consent
+    let hasTriggeredMatch = false;
     const checkInterval = setInterval(async () => {
+      if (hasTriggeredMatch) return;
       try {
         const res = await fetch(`/api/events/${activeEvent.EventID}/match-status/${currentUser.UserID}?roundIndex=${currentRoundIdx}`);
         if (res.ok) {
           const data = await res.json();
           if (data.status === 'matched') {
-            if (isMounted) {
+            if (isMounted && !hasTriggeredMatch) {
+              hasTriggeredMatch = true;
+              if (data.partner?.userId) {
+                const matchedId = String(data.partner.userId);
+                setServerMatchedPartners(prev =>
+                  prev[currentRoundIdx] === matchedId ? prev : { ...prev, [currentRoundIdx]: matchedId }
+                );
+              }
               setFoundPartnerName(data.partner?.userName || targetPartner?.FirstName || 'Next Partner');
-              setWaitingCountdown(3);
+              setWaitingCountdown(prev => (prev !== null ? prev : 3));
               clearInterval(checkInterval);
             }
             return;
@@ -994,7 +1027,7 @@ export const LiveRoundScreen: React.FC = () => {
       isMounted = false;
       clearInterval(checkInterval);
     };
-  }, [stage, activeRoundIndex, eventRounds, isEligible, activeEvent.EventID, currentUser.UserID, users, setCurrentView, clearLiveSession]);
+  }, [stage, activeRoundIndex, targetTotalRounds, eventRounds, isEligible, activeEvent.EventID, currentUser.UserID, users, setCurrentView, clearLiveSession]);
 
   // Waiting room 3-2-1 countdown into call
   useEffect(() => {
@@ -1015,7 +1048,7 @@ export const LiveRoundScreen: React.FC = () => {
       setFoundPartnerName(null);
 
       const nextRound = eventRounds[targetIdx];
-      const nextPartnerId = nextRound ? (nextRound.UserA === currentUser.UserID ? nextRound.UserB : nextRound.UserA) : '';
+      const nextPartnerId = serverMatchedPartners[targetIdx] || (nextRound ? (nextRound.UserA === currentUser.UserID ? nextRound.UserB : nextRound.UserA) : '');
 
       // Clear sessionStorage for this round
       try {
@@ -1064,7 +1097,7 @@ export const LiveRoundScreen: React.FC = () => {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [waitingCountdown, activeRoundIndex, eventRounds, activeEvent.EventID, currentUser.UserID, defaultDuration, defaultBreak, appMode, saveLiveSession, setActiveRoundIndex]);
+  }, [waitingCountdown, activeRoundIndex, eventRounds, serverMatchedPartners, activeEvent.EventID, currentUser.UserID, defaultDuration, defaultBreak, appMode, saveLiveSession, setActiveRoundIndex]);
 
   // Immediately & genuinely disconnect active video call (hardware tracks + LiveKit SFU room + server session)
   const performRealCallDisconnect = useCallback(async (opts?: {
@@ -1309,7 +1342,7 @@ export const LiveRoundScreen: React.FC = () => {
     }
 
     const nextIndex = activeRoundIndex + 1;
-    const totalEventRounds = Math.max(activeEvent.TotalRounds || 5, eventRounds.length);
+    const totalEventRounds = targetTotalRounds;
 
     // Prevent duplicate advancement
     if (hasAutoAdvancedRoundRef.current === activeRoundIndex) return;
@@ -1319,11 +1352,7 @@ export const LiveRoundScreen: React.FC = () => {
     setVoteError(null);
 
     if (nextIndex < totalEventRounds) {
-      let currentRoundsList = eventRounds;
-      if (nextIndex >= currentRoundsList.length) {
-        currentRoundsList = repairEventRounds(activeEvent.EventID);
-      }
-      const nextRound = currentRoundsList[nextIndex];
+      const nextRound = eventRounds[nextIndex];
       const nextPartnerId = nextRound ? (nextRound.UserA === currentUser.UserID ? nextRound.UserB : nextRound.UserA) : '';
 
       try {
@@ -1374,6 +1403,16 @@ export const LiveRoundScreen: React.FC = () => {
           window.sessionStorage?.setItem(completedKey, 'true');
         } catch (e) {}
 
+        const matchedServerPartnerId =
+          queueData.status === 'matched' && queueData.partner?.userId
+            ? String(queueData.partner.userId)
+            : '';
+        if (matchedServerPartnerId) {
+          setServerMatchedPartners(prev =>
+            prev[nextIndex] === matchedServerPartnerId ? prev : { ...prev, [nextIndex]: matchedServerPartnerId }
+          );
+        }
+
         hasEndedEarlyRef.current = false;
         stageRef.current = 'waiting_room';
         setStage('waiting_room');
@@ -1381,8 +1420,8 @@ export const LiveRoundScreen: React.FC = () => {
         setPrivateNotes('');
         setVoteSaved(false);
         serverRoundRef.current = null;
-        setWaitingCountdown(null);
-        setFoundPartnerName(null);
+        setWaitingCountdown(matchedServerPartnerId ? 3 : null);
+        setFoundPartnerName(matchedServerPartnerId ? (queueData.partner?.userName || 'Next Partner') : null);
         setActiveRoundIndex(nextIndex);
         saveLiveSession({
           roundIndex: nextIndex,
@@ -1391,7 +1430,7 @@ export const LiveRoundScreen: React.FC = () => {
           notes: '',
           hasEndedEarly: false,
           isReady: true,
-          partnerId: nextPartnerId,
+          partnerId: matchedServerPartnerId || nextPartnerId,
         });
         showNotification('Waiting for your next date...', 'info');
       } catch (err: any) {
@@ -1429,9 +1468,9 @@ export const LiveRoundScreen: React.FC = () => {
     selectedDecision,
     voteSaved,
     activeRoundIndex,
+    targetTotalRounds,
     activeEvent,
     eventRounds,
-    repairEventRounds,
     currentUser,
     saveLiveSession,
     clearLiveSession,
@@ -1507,9 +1546,15 @@ export const LiveRoundScreen: React.FC = () => {
           <span className="text-[11px] font-bold uppercase tracking-wider text-[#92400E] font-heading">
             Event Access Notice
           </span>
-          <h2 className="text-2xl font-bold text-[#111827] font-heading mt-1">Event membership coming soon.</h2>
+          <h2 className="text-2xl font-bold text-[#111827] font-heading mt-1">
+            {premiumPlusPromoActive && currentUser.EmailVerified !== true
+              ? 'Verify your email for Free Dec 13–27 Premium Plus'
+              : 'Premium Plus Required'}
+          </h2>
           <p className="text-xs sm:text-sm text-[#111827] font-medium mt-2">
-            We’re welcoming our first members! Join our free Event Waiting List on Home or Events while new paid event memberships are paused. Existing subscribers keep full access.
+            {premiumPlusPromoActive && currentUser.EmailVerified !== true
+              ? 'Premium Plus is FREE for 14 days (December 13–27, 2026) for email-verified members — including nightly 7 PM ET events with no card required.'
+              : 'Live speed-dating events require an active Premium Plus ($14.99/mo) membership.'}
           </p>
         </div>
 
@@ -2248,14 +2293,24 @@ export const LiveRoundScreen: React.FC = () => {
                   ) : (
                     <div className="text-[#BE185D] font-bold flex items-center gap-1">
                       <span>Break Concluded</span>
-                      {voteSaved ? <span>· Automatically advancing to next date...</span> : <span>· Cast your confidential vote above to advance</span>}
+                      {voteSaved ? (
+                        <span>
+                          {activeRoundIndex + 1 >= targetTotalRounds
+                            ? '· Automatically revealing match results...'
+                            : '· Automatically advancing to next date...'}
+                        </span>
+                      ) : (
+                        <span>· Cast your confidential vote above to advance</span>
+                      )}
                     </div>
                   )}
                   <div className="text-[10px] text-[#111827] font-medium">
                     {breakTimeLeft > 0
                       ? 'Grab water, take a breath, or write notes. You will automatically advance when the break ends.'
                       : voteSaved
-                      ? 'Your vote is confirmed saved! Advancing to the next date waiting room...'
+                      ? activeRoundIndex + 1 >= targetTotalRounds
+                        ? 'Your vote is confirmed saved! Revealing your match results...'
+                        : 'Your vote is confirmed saved! Advancing to the next date waiting room...'
                       : `Break has ended! Select Like or Pass for ${partner?.FirstName || 'this dater'} above to automatically advance.`}
                   </div>
                 </div>
@@ -2284,7 +2339,11 @@ export const LiveRoundScreen: React.FC = () => {
             ) : (
               <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-300 text-[#78350F] text-xs text-center space-y-1 my-2">
                 <div className="font-bold">No Partner Paired for Round {activeRoundIndex + 1}</div>
-                <div className="text-[11px] text-[#92400E] font-medium">No confidential ballot required. You will automatically advance to the Waiting Room when the timer ends, or advance now.</div>
+                <div className="text-[11px] text-[#92400E] font-medium">
+                  {activeRoundIndex + 1 >= targetTotalRounds
+                    ? 'No confidential ballot required. Match results will reveal when the timer ends, or advance now.'
+                    : 'No confidential ballot required. You will automatically advance to the Waiting Room when the timer ends, or advance now.'}
+                </div>
               </div>
             )}
 
@@ -2392,12 +2451,14 @@ export const LiveRoundScreen: React.FC = () => {
               >
                 <span>
                   {isAdvancing
-                    ? (activeRoundIndex + 1 >= Math.max(activeEvent.TotalRounds || 5, eventRounds.length) ? 'Revealing Match Results...' : 'Joining Next Date...')
+                    ? (activeRoundIndex + 1 >= targetTotalRounds ? 'Revealing Match Results...' : 'Joining Next Date...')
                     : !hasEligiblePartner
-                    ? (breakTimeLeft > 0 ? `Advance to Next Date Now (${breakTimeLeft}s remaining)` : 'Advance to Next Date Now')
+                    ? activeRoundIndex + 1 >= targetTotalRounds
+                      ? (breakTimeLeft > 0 ? `View Match Results Now (${breakTimeLeft}s remaining)` : 'View Match Results Now')
+                      : (breakTimeLeft > 0 ? `Advance to Next Date Now (${breakTimeLeft}s remaining)` : 'Advance to Next Date Now')
                     : !voteSaved
                     ? `Save your vote for ${partner?.FirstName || 'partner'} to continue`
-                    : activeRoundIndex + 1 >= Math.max(activeEvent.TotalRounds || 5, eventRounds.length)
+                    : activeRoundIndex + 1 >= targetTotalRounds
                     ? (breakTimeLeft > 0 ? `View Match Results Now (${breakTimeLeft}s or tap)` : 'Revealing Match Results...')
                     : (breakTimeLeft > 0 ? `Advance to Next Date Now (${breakTimeLeft}s or tap)` : 'Joining Next Date...')}
                 </span>
@@ -2410,6 +2471,8 @@ export const LiveRoundScreen: React.FC = () => {
                   ? `Please select Like or Pass above for ${partner?.FirstName || 'this dater'}. You will automatically advance once your vote is recorded and the break concludes.`
                   : breakTimeLeft > 0
                   ? `Your vote is securely recorded. You will automatically advance when the break timer reaches zero, or tap above to advance immediately.`
+                  : activeRoundIndex + 1 >= targetTotalRounds
+                  ? `Your vote is recorded! Automatically revealing your match results...`
                   : `Your vote is recorded! Automatically advancing to the next date waiting room...`}
               </p>
             </div>
@@ -2483,7 +2546,7 @@ export const LiveRoundScreen: React.FC = () => {
                   onClick={() => {
                     // Connect to the already queued activeRoundIndex (NO double increment!)
                     const targetIdx = activeRoundIndex;
-                    const totalEventRounds = Math.max(activeEvent.TotalRounds || 5, eventRounds.length);
+                    const totalEventRounds = targetTotalRounds;
                     if (targetIdx < totalEventRounds) {
                       const now = Date.now();
                       callMountTimeRef.current = now;

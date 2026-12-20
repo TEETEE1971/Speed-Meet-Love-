@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SpeedEvent, User } from '../types';
 import {
@@ -19,17 +19,46 @@ import {
 } from 'lucide-react';
 import { FloatingHearts } from './FloatingHearts';
 import { HeroGoldAnalogClock } from './HeroGoldAnalogClock';
+import { HeroHeartExplosionWelcome } from './HeroHeartExplosionWelcome';
 import { RainbowHeart } from './RainbowHeart';
 import { SpeedMeetLoveLogo } from './SpeedMeetLoveLogo';
+import { EventAlertsSignupCard } from './EventAlertsSignupCard';
+import { getEventSeatStatus } from '../utils/eventSeats';
+import {
+  formatEventFriendlyLine,
+  formatSpotsPlainWords,
+  getEventCardTheme,
+  sortEventsSoonestFirst,
+} from '../utils/eventDisplay';
 import confetti from 'canvas-confetti';
 
 interface HomeScreenProps {
   onSelectView?: (view: 'card' | 'grid') => void;
 }
 
+interface ButtonHeartBurst {
+  id: number;
+  x: number;
+  y: number;
+}
+
+const BUTTON_SHOOT_VECTORS = [
+  { bx: '-52px', by: '-68px', rot: '-26deg', color: '#FF2E93', size: 14 },
+  { bx: '-24px', by: '-82px', rot: '-12deg', color: '#2DD4BF', size: 13 },
+  { bx: '6px', by: '-88px', rot: '8deg', color: '#F59E0B', size: 15 },
+  { bx: '34px', by: '-76px', rot: '22deg', color: '#F43F5E', size: 13 },
+  { bx: '58px', by: '-58px', rot: '30deg', color: '#8B5CF6', size: 14 },
+  { bx: '-66px', by: '-28px', rot: '-32deg', color: '#38BDF8', size: 12 },
+  { bx: '66px', by: '-24px', rot: '28deg', color: '#EC4899', size: 12 },
+  { bx: '-42px', by: '26px', rot: '-18deg', color: '#14B8A6', size: 12 },
+  { bx: '42px', by: '26px', rot: '18deg', color: '#FB7185', size: 12 },
+  { bx: '0px', by: '-56px', rot: '-4deg', color: '#FFFFFF', size: 13 },
+];
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
   const {
     currentUser,
+    users,
     isAuthenticated,
     isOwner,
     openAuthModal,
@@ -45,24 +74,66 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
     leaveWaitlist,
     confirmedLaunchEvents,
     isFreeDuringLaunch,
+    premiumPlusPromoActive,
   } = useApp();
+
+  const [buttonBursts, setButtonBursts] = useState<ButtonHeartBurst[]>([]);
+  const burstIdRef = useRef<number>(1);
+  const burstTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      burstTimersRef.current.forEach(timerId => window.clearTimeout(timerId));
+      burstTimersRef.current = [];
+    };
+  }, []);
+
+  const handleButtonClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest('button');
+    if (!btn || btn.disabled) return;
+
+    const rect = btn.getBoundingClientRect();
+    const id = burstIdRef.current++;
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+
+    setButtonBursts(prev => [...prev.slice(-5), { id, x, y }]);
+
+    const timerId = window.setTimeout(() => {
+      setButtonBursts(prev => prev.filter(item => item.id !== id));
+      burstTimersRef.current = burstTimersRef.current.filter(t => t !== timerId);
+    }, 880);
+    burstTimersRef.current.push(timerId);
+  };
 
   const isEligible = currentUser ? canAccessLiveSpeedDating(currentUser) : false;
   const hasExistingPremiumPlus = currentUser?.SubscriptionTier === 'Premium Plus';
 
   const launchEvents = confirmedLaunchEvents;
 
-  const handleRSVP = (evt: SpeedEvent) => {
+  const handleRSVP = (evt: SpeedEvent, side?: 'A' | 'B') => {
     if (!currentUser || !isAuthenticated) {
       openAuthModal('signin');
       return;
     }
     if (!isEligible) {
-      showNotification('Event membership coming soon.', 'pink');
+      showNotification(
+        premiumPlusPromoActive && currentUser.EmailVerified !== true
+          ? 'Verify your email to unlock your free Dec 13–27 Premium Plus access.'
+          : 'Live speed dating requires an active Premium Plus ($14.99/mo) membership.',
+        'pink'
+      );
       setCurrentView('pricing');
       return;
     }
-    const res = registerForEvent(evt.EventID);
+    const res = registerForEvent(evt.EventID, side);
     if (res.success) {
       showNotification(`You're confirmed for ${evt.EventName}!`, 'success');
       try {
@@ -112,7 +183,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
   };
 
   return (
-    <div className="space-y-12 sm:space-y-16 pb-14">
+    <div onClickCapture={handleButtonClickCapture} className="space-y-12 sm:space-y-16 pb-14">
+      {buttonBursts.length > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 overflow-hidden select-none"
+        >
+          {buttonBursts.map(burst => (
+            <React.Fragment key={burst.id}>
+              {BUTTON_SHOOT_VECTORS.map((particle, idx) => (
+                <span
+                  key={`${burst.id}-${idx}`}
+                  className="btn-shoot-heart fixed leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.22)]"
+                  style={
+                    {
+                      left: `${burst.x}px`,
+                      top: `${burst.y}px`,
+                      fontSize: `${particle.size}px`,
+                      color: particle.color,
+                      '--bx': particle.bx,
+                      '--by': particle.by,
+                      '--rot': particle.rot,
+                    } as React.CSSProperties
+                  }
+                >
+                  ♥
+                </span>
+              ))}
+            </React.Fragment>
+          ))}
+        </div>
+      )}
       {/* =========================================================================
           HERO SECTION
           Large Logo, Bold Headline, Overlapping Rectangular Profile Photos with Central Kristy Photo,
@@ -124,20 +225,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
 
         <div className="relative z-10 max-w-5xl mx-auto text-center space-y-6 sm:space-y-8">
 
-          {/* Animated 3D Welcome Headline */}
-          <div className="welcome-3d-scene flex justify-center" role="heading" aria-level={2} aria-label="Welcome to Speed Meet Love">
-            <div className="welcome-3d text-center font-heading">
-              <span className="welcome-line-small text-sm sm:text-base font-extrabold uppercase tracking-[0.35em] text-[#BE123C]">
-                Welcome to
-              </span>
-              <span className="welcome-line-big text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight leading-none mt-1">
-                Speed Meet Love
-              </span>
-              <span className="block mt-3 text-base sm:text-xl font-bold text-[#9F1239]">
-                We&rsquo;re happy you&rsquo;re here! 💕
-              </span>
-            </div>
-          </div>
+          {/* Exploding Multi-Colored Hearts Forming Large Heart & Welcome To Speed Meet Love */}
+          <HeroHeartExplosionWelcome />
 
           {/* Recreated Large SPEED MEET Love Logo (Requirement) */}
           <div className="flex justify-center pt-2">
@@ -158,8 +247,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
           {/* Bold Descriptive H1 Headline with Centered Animated Gold Analog Clock Behind */}
           <div className="relative">
             <HeroGoldAnalogClock className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -z-10" />
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold text-[#111827] font-heading tracking-tight leading-tight">
-              Meet Singles on Speed Meet Love{' '}
+            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold font-heading tracking-tight leading-tight">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#0891B2] via-[#0D9488] to-[#14B8A6]">
+                Meet Singles on Speed Meet Love
+              </span>{' '}
               <span className="block mt-2 text-2xl sm:text-4xl lg:text-5xl text-transparent bg-clip-text bg-gradient-to-r from-[#B91C1C] via-[#BE123C] to-[#BE185D]">
                 Real People. Real Connections. In Minutes.
               </span>
@@ -174,7 +265,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
                   💕 Free During Launch!
                 </h2>
                 <p className="text-sm sm:text-base font-bold text-[#111827] leading-relaxed">
-                  Browse singles and connect with mutual matches — all free while our community grows. No card required. Live speed-dating events launch as soon as we have enough members!
+                  {premiumPlusPromoActive
+                    ? 'Premium is free during launch — browse singles and connect with mutual matches with no card required. Plus, Premium Plus is FREE for 14 days, December 13–27, including a live speed-dating event every night at 7 PM Eastern — one 5-minute date each night.'
+                    : 'Premium is free during launch — browse singles and connect with mutual matches with no card required. Nightly live speed-dating events run at 7 PM Eastern with Premium Plus.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
@@ -422,6 +515,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
       </section>
 
       {/* =========================================================================
+          EVENT ALERTS EMAIL SIGNUP CARD
+          ========================================================================= */}
+      <EventAlertsSignupCard source="Home" />
+
+      {/* =========================================================================
           LAUNCH SPEED DATING STATUS / CONFIRMED LAUNCH EVENTS
           ========================================================================= */}
       <section className="space-y-6">
@@ -435,7 +533,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
               {launchEvents.length > 0 ? 'Confirmed Launch Event' : 'Upcoming Live Video Speed-Dating Schedule'}
             </h2>
             <p className="text-xs sm:text-sm font-medium text-[#111827] mt-0.5">
-              We’re welcoming our first members! The first event date will be announced once enough compatible singles join.
+              {premiumPlusPromoActive
+                ? 'A live speed-dating event runs every night at 7 PM Eastern (one 5-minute date each night) — FREE with Premium Plus Dec 13–27!'
+                : launchEvents.length > 0
+                ? 'Confirmed live video speed-dating schedule at 7:00 PM Eastern.'
+                : 'We’re welcoming our first members! Live speed-dating events run at 7 PM Eastern.'}
             </p>
           </div>
 
@@ -491,121 +593,156 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {launchEvents.map(evt => {
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            {sortEventsSoonestFirst(launchEvents).map(evt => {
               const isUserRegistered = currentUser ? evt.ParticipantsList.includes(currentUser.UserID) : false;
-              const isLGBTQ = evt.EventType === 'LGBTQ+';
+              const seatStatus = getEventSeatStatus(evt, users, currentUser?.Gender);
+              const isSeatBlocked = seatStatus.isEventFull || Boolean(seatStatus.blockReason);
               const isLive = isEventLive(evt) || evt.EventStatus === 'Live';
+              const theme = getEventCardTheme(evt);
+              const friendlyLine = formatEventFriendlyLine(evt, {
+                isLive,
+                promoActive: premiumPlusPromoActive,
+              });
+              const spotsLabel = formatSpotsPlainWords(seatStatus);
+              const progressPercent =
+                seatStatus.totalCapacity > 0
+                  ? Math.min(100, Math.round((seatStatus.totalRegistered / seatStatus.totalCapacity) * 100))
+                  : 100;
 
               return (
                 <div
                   key={evt.EventID}
-                  className={`rounded-3xl bg-white border-2 p-6 sm:p-7 shadow-lg hover:shadow-xl transition-all flex flex-col justify-between relative overflow-hidden ${
-                    isLGBTQ
-                      ? 'border-purple-200 hover:border-purple-400'
-                      : 'border-rose-100 hover:border-red-300'
-                  }`}
+                  className={`${theme.outerFrameClass} ${isLive ? 'ring-4 ring-red-500/35' : ''}`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <div className="flex items-center gap-2">
-                        {isLGBTQ ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-black px-3 py-1 rounded-full bg-gradient-to-r from-red-500/10 via-emerald-500/10 to-purple-500/10 text-purple-900 border border-purple-200">
-                            <RainbowHeart size={16} />
-                            <span>LGBTQ+</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-rose-50 text-[#B91C1C] border border-rose-200">
-                            <Heart className="w-3.5 h-3.5 text-[#B91C1C] fill-[#B91C1C]" />
-                            <span>{evt.EventType}</span>
-                          </span>
-                        )}
+                  <div className="rounded-[23px] bg-white flex flex-col justify-between overflow-hidden h-full">
+                    <div>
+                      <div className={theme.topStripeClass} aria-hidden="true" />
 
-                        {isLive && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-red-600 text-white animate-pulse">
-                            ● LIVE NOW
-                          </span>
-                        )}
+                      <div className="p-6 sm:p-7 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-xs ${theme.badgeClass}`}
+                            >
+                              {theme.isLGBTQ ? (
+                                <RainbowHeart size={16} />
+                              ) : (
+                                <Heart className="w-3.5 h-3.5 text-white fill-white" />
+                              )}
+                              <span>{theme.primaryBadgeLabel}</span>
+                            </span>
+                            {theme.isLGBTQ && theme.pairing !== 'Men + Women' && (
+                              <span className="text-xs font-bold text-slate-700">LGBTQ+</span>
+                            )}
+                          </div>
+
+                          {isLive && (
+                            <span className="inline-flex items-center px-3 py-1 rounded-full bg-red-600 text-white text-xs font-extrabold animate-pulse">
+                              Live Now
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <h3 className="text-2xl sm:text-[26px] font-extrabold text-[#111827] font-heading tracking-tight leading-tight text-balance">
+                            {theme.headline}
+                          </h3>
+                          <p className="text-sm font-semibold text-slate-700 leading-snug">
+                            {evt.EventName}
+                          </p>
+                          <p className="text-sm font-medium text-[#111827] leading-relaxed pt-1">
+                            {friendlyLine}
+                          </p>
+                        </div>
+
+                        <div className={`space-y-2 pt-3 border-t ${theme.dividerClass}`}>
+                          <div className="flex items-center justify-between gap-3">
+                            <span
+                              className={`text-sm font-extrabold tabular-nums ${
+                                seatStatus.isEventFull ? 'text-[#B91C1C]' : theme.spotsTextClass
+                              }`}
+                            >
+                              {spotsLabel}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-600">
+                              Ages {evt.MinAge ?? 18}–{evt.MaxAge ?? 99}
+                            </span>
+                          </div>
+                          <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                seatStatus.isEventFull ? 'bg-slate-400' : theme.progressBarClass
+                              }`}
+                              style={{ width: `${progressPercent}%` }}
+                            />
+                          </div>
+                        </div>
                       </div>
-
-                      <span className="text-xs font-bold font-mono text-[#111827] bg-slate-100 px-2.5 py-1 rounded-xl">
-                        {evt.DayOfWeek} 7:00 PM EST
-                      </span>
                     </div>
 
-                    <h3 className="text-lg sm:text-xl font-bold text-[#111827] font-heading leading-snug">
-                      {evt.EventName}
-                    </h3>
-
-                    <p className="text-xs sm:text-sm font-medium text-[#111827] mt-2 line-clamp-2 leading-relaxed">
-                      {evt.Description}
-                    </p>
-
-                    <div className="mt-4 space-y-2 text-xs font-semibold text-[#111827] bg-rose-50/70 p-3.5 rounded-2xl border border-rose-200">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-[#B91C1C]" />
-                          <span>{evt.EventDate}</span>
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-[#B91C1C]" />
-                          <span>{evt.TimeZone}</span>
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-1.5 border-t border-rose-200">
-                        <span className="flex items-center gap-1.5">
-                          <Video className="w-3.5 h-3.5 text-[#B91C1C]" />
-                          <span>5-Min Rounds · 2-Min Breaks</span>
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-[#B91C1C]" />
-                          <span>{evt.ParticipantsList.length} / {evt.MaxParticipants} Registered</span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-6 pt-3 border-t border-rose-100">
-                    {isUserRegistered ? (
-                      <div className="flex items-center gap-2">
+                    <div className={`p-5 sm:p-6 border-t ${theme.dividerClass} ${theme.footerBgClass}`}>
+                      {isUserRegistered ? (
+                        <div className="flex items-stretch gap-2.5">
+                          <button
+                            onClick={() => handleEnterEventLobby(evt)}
+                            className={`flex-1 min-h-[54px] py-3.5 px-5 text-base font-extrabold cursor-pointer ${theme.ctaButtonClass}`}
+                          >
+                            <Video className="w-5 h-5" />
+                            <span>Enter Dating Lobby</span>
+                          </button>
+                          <span className="min-h-[54px] text-xs font-extrabold text-emerald-800 bg-emerald-50 px-3.5 py-2.5 rounded-2xl border-2 border-emerald-200 flex items-center gap-1 shrink-0">
+                            <CheckCircle className="w-4 h-4" /> You’re In
+                          </span>
+                        </div>
+                      ) : seatStatus.isEventFull ? (
                         <button
-                          onClick={() => handleEnterEventLobby(evt)}
-                          className="btn-glossy-red-pink py-3 px-4 text-xs sm:text-sm font-black flex-1 cursor-pointer"
+                          type="button"
+                          disabled
+                          className="w-full min-h-[54px] py-3.5 px-6 rounded-2xl bg-slate-200 border border-slate-300 text-slate-700 font-extrabold text-base flex items-center justify-center gap-2 cursor-not-allowed"
                         >
-                          <Video className="w-4 h-4 mr-1.5" />
-                          <span>Enter Dating Lobby</span>
+                          <Lock className="w-4 h-4 text-slate-600" />
+                          <span>Full</span>
                         </button>
-                        <span className="text-xs font-black text-emerald-800 bg-emerald-50 px-3 py-2.5 rounded-2xl border border-emerald-200 flex items-center gap-1">
-                          <CheckCircle className="w-3.5 h-3.5" /> RSVP Confirmed
-                        </span>
-                      </div>
-                    ) : !isEligible ? (
-                      <button
-                        type="button"
-                        onClick={handleWaitlistAction}
-                        className="w-full py-3.5 px-6 rounded-full bg-amber-50 border-2 border-amber-300 text-[#78350F] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <Lock className="w-4 h-4 text-[#B45309]" />
-                        <span>Event membership coming soon. · Join the Event Waiting List</span>
-                      </button>
-                    ) : isLGBTQ ? (
-                      <button
-                        onClick={() => handleRSVP(evt)}
-                        className="btn-glossy-rainbow py-3.5 px-6 text-sm font-black w-full cursor-pointer flex items-center justify-center gap-2 shadow-lg"
-                      >
-                        <RainbowHeart size={18} />
-                        <span>RSVP for LGBTQ+ Mixer</span>
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleRSVP(evt)}
-                        className="btn-glossy-red-pink py-3.5 px-6 text-sm font-black w-full cursor-pointer flex items-center justify-center gap-2 shadow-lg"
-                      >
-                        <Heart className="w-4 h-4 fill-white text-white" />
-                        <span>RSVP for Launch Event</span>
-                      </button>
-                    )}
+                      ) : !isEligible ? (
+                        <button
+                          type="button"
+                          onClick={() => setCurrentView('pricing')}
+                          className="w-full min-h-[54px] py-3.5 px-5 rounded-2xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-300 text-[#78350F] font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <Lock className="w-4 h-4 text-[#B45309] shrink-0" />
+                          <span>
+                            {premiumPlusPromoActive
+                              ? currentUser
+                                ? 'Verify email for Free Dec 13–27 Premium Plus'
+                                : 'Sign up & verify for Free Dec 13–27 Premium Plus'
+                              : 'Unlock with Premium Plus ($14.99/mo)'}
+                          </span>
+                        </button>
+                      ) : isSeatBlocked ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full min-h-[54px] py-3.5 px-6 rounded-2xl bg-slate-200 border border-slate-300 text-slate-700 font-extrabold text-base flex items-center justify-center gap-2 cursor-not-allowed"
+                        >
+                          <Lock className="w-4 h-4 text-slate-600 shrink-0" />
+                          <span>{seatStatus.blockReason || 'Full'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleRSVP(evt)}
+                          className={theme.ctaButtonClass}
+                        >
+                          {theme.isLGBTQ ? (
+                            <RainbowHeart size={20} />
+                          ) : (
+                            <Heart className="w-5 h-5 fill-white text-white shrink-0" />
+                          )}
+                          <span>Save My Spot</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -805,8 +942,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
 
             <p className="text-sm sm:text-base font-semibold text-rose-50 leading-relaxed">
               {isFreeDuringLaunch
-                ? 'Browse singles and connect with mutual matches — all free while our community grows. No card required. Live speed-dating events launch as soon as we have enough members!'
-                : 'We’re welcoming our first members! Our first speed-dating event will be announced once enough compatible singles have joined. Save your free spot on the waiting list today.'}
+                ? premiumPlusPromoActive
+                  ? 'Premium is free during launch — browse singles and connect with mutual matches with no card required. Plus, Premium Plus is FREE for 14 days, December 13–27, including a live speed-dating event every night at 7 PM Eastern — one 5-minute date each night.'
+                  : 'Premium is free during launch — browse singles and connect with mutual matches with no card required. Nightly live speed-dating events run at 7 PM Eastern with Premium Plus.'
+                : premiumPlusPromoActive
+                ? 'Premium Plus is FREE for 14 days, December 13–27, for every email-verified member — including a live speed-dating event every night at 7 PM Eastern (one 5-minute date each night), with no card required.'
+                : 'Live speed-dating events run at 7 PM Eastern with structured 5-minute video rounds and confidential mutual matching.'}
             </p>
 
             {isFreeDuringLaunch ? (
@@ -816,7 +957,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
                 <span className="px-3 py-1.5 rounded-xl bg-black/20 backdrop-blur-xs">Free Mutual-Match Messaging</span>
                 <span>·</span>
                 <span className="px-3 py-1.5 rounded-xl bg-white text-red-600 font-black shadow-sm">
-                  Free Speed-Dating Events · No Card Required
+                  {premiumPlusPromoActive
+                    ? 'Premium Plus FREE Dec 13–27 · Nightly 7 PM ET Events'
+                    : 'No Card Required'}
                 </span>
               </div>
             ) : (
@@ -826,7 +969,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onSelectView }) => {
                 <span className="px-3 py-1.5 rounded-xl bg-black/20 backdrop-blur-xs">Premium ($9.99/mo) Chat</span>
                 <span>·</span>
                 <span className="px-3 py-1.5 rounded-xl bg-white text-red-600 font-black shadow-sm">
-                  Premium Plus ($14.99/mo) Live Events
+                  {premiumPlusPromoActive
+                    ? 'Premium Plus FREE Dec 13–27 · Nightly 7 PM ET'
+                    : 'Premium Plus ($14.99/mo) Live Events'}
                 </span>
               </div>
             )}

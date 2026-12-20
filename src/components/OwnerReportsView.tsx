@@ -9,6 +9,7 @@ import {
   OwnerWaitlistSummary,
   ActiveRoundSummary,
   ActiveRoundRemovalRecord,
+  EmailAlertRecord,
 } from '../types';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 import {
@@ -44,10 +45,12 @@ import {
   Bell,
   PhoneOff,
   Video,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 interface OwnerReportsViewProps {
-  defaultTab?: 'reports' | 'users' | 'waitlist';
+  defaultTab?: 'reports' | 'users' | 'waitlist' | 'email_alerts';
 }
 
 export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab = 'reports' }) => {
@@ -68,7 +71,7 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
   } = useApp();
   const push = usePushNotifications(currentUser?.UserID || 'usr_kristy');
 
-  const [activeDashboardTab, setActiveDashboardTab] = useState<'reports' | 'users' | 'waitlist'>(defaultTab);
+  const [activeDashboardTab, setActiveDashboardTab] = useState<'reports' | 'users' | 'waitlist' | 'email_alerts'>(defaultTab);
   const [togglingLaunchMode, setTogglingLaunchMode] = useState<boolean>(false);
   const [launchingSpeedDating, setLaunchingSpeedDating] = useState<boolean>(false);
   const [confirmLaunchSpeedDating, setConfirmLaunchSpeedDating] = useState<boolean>(false);
@@ -156,6 +159,12 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
   const [waitlistSearch, setWaitlistSearch] = useState<string>('');
   const [waitlistGenderFilter, setWaitlistGenderFilter] = useState<'all' | 'Woman' | 'Man' | 'Non-Binary'>('all');
   const [waitlistError, setWaitlistError] = useState<string | null>(null);
+
+  // Event Email Alerts state (Founder/Admin only)
+  const [emailAlerts, setEmailAlerts] = useState<EmailAlertRecord[]>([]);
+  const [loadingEmailAlerts, setLoadingEmailAlerts] = useState<boolean>(false);
+  const [emailAlertsError, setEmailAlertsError] = useState<string | null>(null);
+  const [copiedAllEmails, setCopiedAllEmails] = useState<boolean>(false);
 
   // Sync tab if defaultTab changes
   useEffect(() => {
@@ -377,6 +386,71 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
     }
   }, [authToken]);
 
+  // Fetch Event Email Alerts (Owner-Only)
+  const fetchEmailAlerts = useCallback(async () => {
+    setLoadingEmailAlerts(true);
+    setEmailAlertsError(null);
+    try {
+      const token = authToken || localStorage.getItem('sml_brand_v6_authToken');
+      const res = await fetch('/api/owner/email-alerts', {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.alerts)) {
+          setEmailAlerts(data.alerts);
+        } else {
+          setEmailAlertsError(data.error || 'Failed to load email alerts.');
+        }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setEmailAlertsError(errData.error || 'Failed to load email alerts.');
+      }
+    } catch (e: any) {
+      setEmailAlertsError(e?.message || 'Network error while loading email alerts.');
+    } finally {
+      setLoadingEmailAlerts(false);
+    }
+  }, [authToken]);
+
+  const handleCopyAllAlertEmails = useCallback(async () => {
+    if (emailAlerts.length === 0) return;
+    const text = emailAlerts.map(a => a.email).join(', ');
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedAllEmails(true);
+      showNotification(`Copied ${emailAlerts.length} email${emailAlerts.length === 1 ? '' : 's'} to clipboard.`, 'success');
+      setTimeout(() => setCopiedAllEmails(false), 2500);
+    } else {
+      showNotification('Could not access clipboard automatically. Please select and copy from the list.', 'pink');
+    }
+  }, [emailAlerts, showNotification]);
+
   // Initial load (runs background refreshes without replacing existing lists once loaded)
   useEffect(() => {
     if (isOwner) {
@@ -385,8 +459,9 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
       fetchRegisteredUsers(hasLoadedUsersOnceRef.current);
       fetchGrantedTesters();
       fetchWaitlistMembers();
+      fetchEmailAlerts();
     }
-  }, [isOwner, fetchReports, fetchActiveRounds, fetchRegisteredUsers, fetchGrantedTesters, fetchWaitlistMembers]);
+  }, [isOwner, fetchReports, fetchActiveRounds, fetchRegisteredUsers, fetchGrantedTesters, fetchWaitlistMembers, fetchEmailAlerts]);
 
   // Grant or Revoke Free Premium Plus Tester Access
   const handleToggleTesterAccess = async (email: string, action: 'grant' | 'remove', notes?: string) => {
@@ -633,8 +708,10 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
                 fetchActiveRounds();
               } else if (activeDashboardTab === 'users') {
                 fetchRegisteredUsers(true);
-              } else {
+              } else if (activeDashboardTab === 'waitlist') {
                 fetchWaitlistMembers();
+              } else {
+                fetchEmailAlerts();
               }
             }}
             disabled={
@@ -642,7 +719,9 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
                 ? loadingReports || isRefreshingReports
                 : activeDashboardTab === 'users'
                 ? loadingUsers || isRefreshingUsers
-                : loadingWaitlist
+                : activeDashboardTab === 'waitlist'
+                ? loadingWaitlist
+                : loadingEmailAlerts
             }
             className="p-2 rounded-xl bg-white border border-rose-300 text-[#111827] hover:text-[#B91C1C] hover:bg-rose-50 shadow-xs transition-colors cursor-pointer"
             title="Refresh current dashboard data"
@@ -653,7 +732,9 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
                   ? loadingReports || isRefreshingReports
                   : activeDashboardTab === 'users'
                   ? loadingUsers || isRefreshingUsers
-                  : loadingWaitlist)
+                  : activeDashboardTab === 'waitlist'
+                  ? loadingWaitlist
+                  : loadingEmailAlerts)
                   ? 'animate-spin text-[#B91C1C]'
                   : ''
               }`}
@@ -914,6 +995,28 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
             }`}
           >
             {waitlistSummary?.totalWaitlisted ?? waitlistMembers.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveDashboardTab('email_alerts')}
+          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            activeDashboardTab === 'email_alerts'
+              ? 'bg-slate-900 text-white shadow-md'
+              : 'text-[#111827] hover:text-[#0D9488] hover:bg-teal-50/60'
+          }`}
+        >
+          <Mail className={`w-4 h-4 ${activeDashboardTab === 'email_alerts' ? 'text-teal-300' : 'text-[#0D9488]'}`} />
+          <span>Email Alerts</span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
+              activeDashboardTab === 'email_alerts'
+                ? 'bg-white/20 text-white'
+                : 'bg-teal-100 text-[#0F766E]'
+            }`}
+          >
+            {emailAlerts.length}
           </span>
         </button>
       </div>
@@ -2428,6 +2531,128 @@ export const OwnerReportsView: React.FC<OwnerReportsViewProps> = ({ defaultTab =
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 4: EVENT EMAIL ALERTS LIST (OWNER-ONLY)                          */}
+      {/* ==================================================================== */}
+      {activeDashboardTab === 'email_alerts' && (
+        <div className="space-y-6 animate-in fade-in duration-150">
+          {/* Header Banner with Count & Copy All Emails */}
+          <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 text-white p-6 sm:p-8 shadow-xl border border-teal-800/50 space-y-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/20 text-teal-200 text-xs font-bold uppercase tracking-wider border border-teal-400/30">
+              <Lock className="w-3.5 h-3.5 text-amber-300" />
+              <span>Owner-Only Event Alerts Directory</span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h1 className="text-2xl sm:text-3xl font-black font-heading tracking-tight text-white">
+                    Email Alerts
+                  </h1>
+                  <span className="px-3.5 py-1 rounded-full bg-teal-500/25 border border-teal-300/40 text-teal-100 text-sm font-black tabular-nums">
+                    {emailAlerts.length} {emailAlerts.length === 1 ? 'Subscriber' : 'Subscribers'}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-200 max-w-2xl font-medium leading-relaxed mt-1.5">
+                  Everyone who signed up for Speed Meet Love event reminders on the Home or Events page.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyAllAlertEmails}
+                  disabled={emailAlerts.length === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white hover:bg-teal-50 text-[#0F766E] font-extrabold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95"
+                >
+                  {copiedAllEmails ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-600" />
+                      <span>Copied All Emails!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-[#0D9488]" />
+                      <span>Copy All Emails</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={fetchEmailAlerts}
+                  disabled={loadingEmailAlerts}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingEmailAlerts ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {loadingEmailAlerts && emailAlerts.length === 0 ? (
+            <div className="p-12 text-center text-[#111827] space-y-2 bg-white rounded-3xl border border-rose-200">
+              <RefreshCw className="w-6 h-6 mx-auto animate-spin text-[#0D9488]" />
+              <p className="text-xs font-bold">Loading email alerts from server...</p>
+            </div>
+          ) : emailAlertsError ? (
+            <div className="p-8 text-center text-[#991B1B] space-y-3 bg-red-50 rounded-3xl border border-red-300">
+              <AlertTriangle className="w-8 h-8 mx-auto text-[#B91C1C]" />
+              <p className="text-sm font-bold">{emailAlertsError}</p>
+            </div>
+          ) : emailAlerts.length === 0 ? (
+            <div className="p-10 text-center text-[#111827] space-y-2 bg-white rounded-3xl border border-rose-200">
+              <Mail className="w-7 h-7 mx-auto text-[#0D9488]" />
+              <p className="text-sm font-bold">No event alert emails collected yet</p>
+              <p className="text-xs font-medium text-slate-600">
+                When visitors submit their email in the “Never miss a date night” card on Home or Events, they will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-3xl border border-rose-200 shadow-xs overflow-hidden">
+              <div className="px-5 py-3.5 bg-rose-50/70 border-b border-rose-200 flex items-center justify-between text-xs font-bold text-[#111827]">
+                <span className="tabular-nums">Total Collected Emails: {emailAlerts.length}</span>
+                <span className="text-[11px] text-slate-600">Sorted newest first</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                      <th className="py-3 px-5">Email Address</th>
+                      <th className="py-3 px-4">Signup Page</th>
+                      <th className="py-3 px-5 text-right">Signup Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {emailAlerts.map(alert => (
+                      <tr key={alert.id || alert.email} className="hover:bg-rose-50/40 transition-colors">
+                        <td className="py-3.5 px-5 font-bold text-[#111827] break-all">
+                          {alert.email}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                              alert.source === 'Events'
+                                ? 'bg-pink-50 text-[#BE185D] border-pink-200'
+                                : 'bg-teal-50 text-[#0F766E] border-teal-200'
+                            }`}
+                          >
+                            {alert.source}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-5 text-right font-mono font-semibold text-slate-700 whitespace-nowrap">
+                          {formatEasternDate(alert.createdAt) || alert.signedUpAt}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

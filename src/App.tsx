@@ -174,6 +174,7 @@ const MainContent: React.FC = () => {
           {currentView === 'owner_reports' && <OwnerReportsView defaultTab="reports" />}
           {currentView === 'owner_users' && <OwnerReportsView defaultTab="users" />}
           {currentView === 'owner_waitlist' && <OwnerReportsView defaultTab="waitlist" />}
+          {currentView === 'owner_email_alerts' && <OwnerReportsView defaultTab="email_alerts" />}
         </ErrorBoundary>
       </main>
 

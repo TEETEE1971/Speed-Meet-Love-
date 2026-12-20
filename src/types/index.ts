@@ -44,7 +44,8 @@ export type AppView =
   | 'contact'
   | 'owner_reports'
   | 'owner_users'
-  | 'owner_waitlist';
+  | 'owner_waitlist'
+  | 'owner_email_alerts';
 
 export type SecondDateStatus =
   | 'waiting_for_partner'
@@ -76,6 +77,8 @@ export interface SecondDateSession {
 export type EventStatus = 'Upcoming' | 'Live' | 'Completed';
 
 export type EventType = 'Straight' | 'LGBTQ+' | '30 & Older' | 'Age-specific' | 'Premium-only';
+
+export type EventPairing = 'Men + Women' | 'Men + Men' | 'Women + Women';
 
 export type HairColorOption = 'Any' | 'Blonde' | 'Brown' | 'Black' | 'Red' | 'Gray/Silver' | 'Bald' | 'Other';
 export type EyeColorOption = 'Any' | 'Blue' | 'Brown' | 'Green' | 'Hazel' | 'Gray' | 'Other';
@@ -177,6 +180,8 @@ export interface User {
   LaunchOfferCelebrationShownAt?: number | null;
   LaunchOfferActivationPending?: boolean;
   LaunchOfferActivationNotifiedAt?: number | null;
+  IsBanned?: boolean;
+  HolidayPromoActive?: boolean;
 }
 
 export interface SpeedEvent {
@@ -188,6 +193,15 @@ export interface SpeedEvent {
   EventEndTime: string; // e.g. 20:15
   TimeZone: string; // e.g. "7:00 PM EST (4:00 PM PST)"
   MaxParticipants: number;
+  MenSeats?: number;
+  WomenSeats?: number;
+  MenRegisteredCount?: number;
+  WomenRegisteredCount?: number;
+  Pairing?: EventPairing;
+  SideAParticipants?: string[];
+  SideBParticipants?: string[];
+  SideARegisteredCount?: number;
+  SideBRegisteredCount?: number;
   ParticipantsList: string[]; // UserIDs
   EventStatus: EventStatus;
   RoundsGenerated: boolean;
@@ -483,5 +497,14 @@ export interface OwnerWaitlistSummary {
   thirtyPlusCount: number;
   compatiblePairsCount: number;
 }
+
+export interface EmailAlertRecord {
+  id: string;
+  email: string;
+  source: 'Home' | 'Events';
+  createdAt: number;
+  signedUpAt: string;
+}
+
 
 

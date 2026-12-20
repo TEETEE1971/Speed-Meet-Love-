@@ -152,6 +152,11 @@
         "EventEndTime": { "type": "string", "maxLength": 16, "description": "24h end time" },
         "TimeZone": { "type": "string", "maxLength": 80, "description": "Eastern Time display label" },
         "MaxParticipants": { "type": "number", "description": "Maximum spots" },
+        "MenSeats": { "type": "number", "description": "Seat count for Side A (Men in Men+Women / Men+Men, Women in Women+Women)" },
+        "WomenSeats": { "type": "number", "description": "Seat count for Side B (Women in Men+Women / Women+Women, Men in Men+Men)" },
+        "Pairing": { "type": "string", "enum": ["Men + Women", "Men + Men", "Women + Women"], "description": "Gender pairing format for launch event (defaults to Men + Women)" },
+        "SideAParticipants": { "type": "array", "description": "Registered userIds in Side A" },
+        "SideBParticipants": { "type": "array", "description": "Registered userIds in Side B" },
         "ParticipantsList": { "type": "array", "description": "Registered userIds" },
         "EventStatus": { "type": "string", "enum": ["Upcoming", "Live", "Completed"] },
         "RoundsGenerated": { "type": "boolean" },
@@ -163,6 +168,7 @@
         "BreakDurationSeconds": { "type": "number" },
         "MinAge": { "type": "number" },
         "MaxAge": { "type": "number" },
+        "AgeRangeCustomized": { "type": "boolean" },
         "LocationName": { "type": "string", "maxLength": 160 },
         "Confirmed": { "type": "boolean", "description": "Whether founder has confirmed/published this launch event" },
         "ConfirmedAt": { "type": "number", "description": "Unix epoch ms when confirmed" },
@@ -198,6 +204,19 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["liveAt", "maxGrants", "durationDays"]
+    },
+    "EmailAlert": {
+      "title": "EmailAlert",
+      "description": "Public event alert email signup captured from Home or Events without creating a user account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Deterministic hash ID derived from normalized email" },
+        "email": { "type": "string", "format": "email", "maxLength": 254, "description": "Normalized lowercase subscriber email address" },
+        "source": { "type": "string", "enum": ["Home", "Events"], "description": "Page where visitor signed up (Home or Events)" },
+        "createdAt": { "type": "number", "description": "Signup timestamp in Unix epoch ms" },
+        "signedUpAt": { "type": "string", "maxLength": 64, "description": "ISO 8601 date/time string of signup" }
+      },
+      "required": ["id", "email", "source", "createdAt", "signedUpAt"]
     }
   },
   "firestore": {
@@ -232,6 +251,10 @@
     "/launch_offer_config/{configId}": {
       "schema": "LaunchOfferConfig",
       "description": "Persistent First-50 launch offer configuration (founder/admin access only)"
+    },
+    "/email_alerts/{alertId}": {
+      "schema": "EmailAlert",
+      "description": "Durable collection of public event alert email signups from Home and Events pages (strict founder/owner read isolation)"
     }
   }
 }

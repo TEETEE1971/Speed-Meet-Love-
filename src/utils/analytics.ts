@@ -41,6 +41,7 @@ const VIEW_ANALYTICS_META: Record<AppView, ViewAnalyticsMeta> = {
   owner_reports: { path: '/admin/reports', title: 'Speed Meet Love - Moderation Reports' },
   owner_users: { path: '/admin/users', title: 'Speed Meet Love - Member Directory' },
   owner_waitlist: { path: '/admin/waitlist', title: 'Speed Meet Love - Event Waitlist' },
+  owner_email_alerts: { path: '/admin/email-alerts', title: 'Speed Meet Love - Email Alerts' },
 };
 
 const CONSENT_STORAGE_KEYS = [

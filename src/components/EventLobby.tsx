@@ -49,6 +49,9 @@ export const EventLobby: React.FC = () => {
     setActiveRoundIndex,
     isOwner,
     isFreeDuringLaunch,
+    premiumPlusPromoActive,
+    openAuthModal,
+    setIsEmailVerificationModalOpen,
   } = useApp();
 
   if (!currentUser) {
@@ -225,7 +228,8 @@ export const EventLobby: React.FC = () => {
       streamRef.current = null;
     }
     if (!isRegistered) {
-      registerForEvent(activeEvent.EventID);
+      const regRes = registerForEvent(activeEvent.EventID);
+      if (!regRes.success) return;
     }
     if (isStagingEvent || !activeEvent.RoundsGenerated) {
       generateRoundsForEvent(activeEvent.EventID);
@@ -326,11 +330,25 @@ export const EventLobby: React.FC = () => {
               </div>
             ) : !isEligible ? (
               <button
-                onClick={() => setCurrentView('pricing')}
+                onClick={() => {
+                  if (premiumPlusPromoActive && !currentUser) {
+                    openAuthModal('signup');
+                  } else if (premiumPlusPromoActive && currentUser && currentUser.EmailVerified !== true) {
+                    setIsEmailVerificationModalOpen(true);
+                  } else {
+                    setCurrentView('pricing');
+                  }
+                }}
                 className="px-6 py-3 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[#78350F] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shrink-0 shadow-xs cursor-pointer"
               >
                 <Crown className="w-4 h-4 text-[#B45309]" />
-                <span>Event membership coming soon.</span>
+                <span>
+                  {premiumPlusPromoActive
+                    ? currentUser
+                      ? 'Verify email for Free Dec 13–27 Plus'
+                      : 'Join & verify for Free Dec 13–27 Plus'
+                    : 'Unlock with Premium Plus'}
+                </span>
               </button>
             ) : isStagingEvent && !isAuthorizedStagingUser ? (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-right">
@@ -361,11 +379,17 @@ export const EventLobby: React.FC = () => {
                 >
                   <Sparkles className="w-4 h-4 fill-white" />
                   <span>
-                    {isFreeDuringLaunch ? 'Register Free for Event' : 'Register for Event (Free with Plus)'}
+                    {premiumPlusPromoActive
+                      ? 'Register Free (Dec 13–27 Promo)'
+                      : isFreeDuringLaunch
+                      ? 'Register Free for Event'
+                      : 'Register for Event (Free with Plus)'}
                   </span>
                 </button>
                 <p className="text-[10px] text-[#111827] font-medium text-center">
-                  {isFreeDuringLaunch
+                  {premiumPlusPromoActive
+                    ? 'Premium Plus FREE Dec 13–27 · No card required'
+                    : isFreeDuringLaunch
                     ? 'Free during launch · No card required'
                     : 'Included with your Premium Plus membership'}
                 </p>
@@ -707,7 +731,11 @@ export const EventLobby: React.FC = () => {
               </div>
               <ul className="space-y-1.5 text-[#111827] font-medium list-disc list-inside text-[11px]">
                 <li>
-                  {isFreeDuringLaunch ? (
+                  {premiumPlusPromoActive ? (
+                    <>
+                      <strong>Premium Plus FREE Dec 13–27</strong> for all email-verified adult members (18+, and 30+ for 30 &amp; Older events) — no card required.
+                    </>
+                  ) : isFreeDuringLaunch ? (
                     <>
                       <strong>Free during launch</strong> for all verified adult members (18+, and 30+ for 30 &amp; Older events) — no card required.
                     </>

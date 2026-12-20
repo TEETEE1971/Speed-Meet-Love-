@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { User, SpeedEvent, Round, Match, Message, SubscriptionTier, EventType, UserReport, AppView, LiveSessionState, AppMode, UserPreferences, SecondDateSession, WaitlistEntrySummary, ReportContextPayload, ReportNotificationDispatch } from '../types';
+import { User, SpeedEvent, Round, Match, Message, SubscriptionTier, EventType, EventPairing, UserReport, AppView, LiveSessionState, AppMode, UserPreferences, SecondDateSession, WaitlistEntrySummary, ReportContextPayload, ReportNotificationDispatch } from '../types';
 import { INITIAL_USERS, INITIAL_EVENTS, INITIAL_ROUNDS, INITIAL_MATCHES, INITIAL_MESSAGES } from '../data/initialData';
 import { DEFAULT_SEARCH_PREFERENCES, isLegacyDemoDefaultPreferences, normalizeSearchPreferences } from '../utils/memberSearch';
+import { getEventSeatStatus, getParticipantSideLists, normalizeEventPairing, normalizeSeatGender } from '../utils/eventSeats';
 
 export type { AppView, LiveSessionState, AppMode, SecondDateSession };
 
@@ -26,6 +27,23 @@ export function areUsersCompatible(
   if (typeof userB.Age !== 'number' || userB.Age < 18) return false;
   if (evt && (evt.EventType === '30 & Older' || evt.MinAge >= 30)) {
     if (userA.Age < 30 || userB.Age < 30) return false;
+  }
+  const pairing = normalizeEventPairing(evt?.EventType, evt?.Pairing);
+  if (evt && (pairing === 'Men + Men' || pairing === 'Women + Women')) {
+    const expectedGender = pairing === 'Men + Men' ? 'Man' : 'Woman';
+    if (normalizeSeatGender(userA.Gender) !== expectedGender || normalizeSeatGender(userB.Gender) !== expectedGender) {
+      return false;
+    }
+    const rawA = Array.isArray(evt.SideAParticipants) ? evt.SideAParticipants : [];
+    const rawB = Array.isArray(evt.SideBParticipants) ? evt.SideBParticipants : [];
+    if (rawA.length > 0 || rawB.length > 0) {
+      const aInA = rawA.includes(userA.UserID);
+      const aInB = rawB.includes(userA.UserID);
+      const bInA = rawA.includes(userB.UserID);
+      const bInB = rawB.includes(userB.UserID);
+      return (aInA && bInB) || (aInB && bInA);
+    }
+    return true;
   }
   return (
     wantsGenderClient(userA.InterestedIn, userB.Gender) &&
@@ -153,7 +171,7 @@ interface AppContextType {
   addEvent: (
     event: Omit<SpeedEvent, 'EventID' | 'ParticipantsList' | 'RoundsGenerated' | 'EventStatus'>
   ) => SpeedEvent;
-  registerForEvent: (eventId: string) => { success: boolean; message: string };
+  registerForEvent: (eventId: string, side?: 'A' | 'B') => { success: boolean; message: string };
   registerForMultipleEvents: (eventIds: string[]) => { registeredCount: number; message: string };
   leaveEvent: (eventId: string) => void;
   startEventLive: (eventId: string) => boolean;
@@ -219,16 +237,46 @@ interface AppContextType {
     EventEndTime?: string;
     TimeZone?: string;
     MaxParticipants?: number;
+    MenSeats?: number;
+    WomenSeats?: number;
     EventType: EventType;
+    Pairing?: EventPairing;
     Description?: string;
     MinAge?: number;
     MaxAge?: number;
     LocationName?: string;
+    TotalRounds?: number;
     Confirmed?: boolean;
   }) => Promise<{ success: boolean; event?: SpeedEvent; error?: string }>;
+  updateLaunchEvent: (
+    eventId: string,
+    payload: {
+      EventName?: string;
+      DayOfWeek?: 'Friday' | 'Saturday' | 'Sunday';
+      EventDate?: string;
+      EventStartTime?: string;
+      EventEndTime?: string;
+      TimeZone?: string;
+      MaxParticipants?: number;
+      MenSeats?: number;
+      WomenSeats?: number;
+      EventType?: EventType;
+      Pairing?: EventPairing;
+      Description?: string;
+      MinAge?: number;
+      MaxAge?: number;
+      LocationName?: string;
+      TotalRounds?: number;
+      Confirmed?: boolean;
+    }
+  ) => Promise<{ success: boolean; event?: SpeedEvent; error?: string }>;
   confirmLaunchEvent: (eventId: string, confirmed: boolean) => Promise<{ success: boolean; event?: SpeedEvent; error?: string }>;
   deleteLaunchEvent: (eventId: string) => Promise<{ success: boolean; error?: string }>;
   isFreeDuringLaunch: boolean;
+  premiumPlusPromoActive: boolean;
+  premiumPlusPromoStartDate: string;
+  premiumPlusPromoEndDate: string;
+  premiumPlusPromoDates: string;
   paidMembershipsReturnedAt: number | null;
   speedDatingLaunched: boolean;
   speedDatingLaunchedAt: number | null;
@@ -509,7 +557,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}currentView_${initialMode}`);
-    if ((saved === 'tables' || saved === 'owner_reports' || saved === 'owner_users' || saved === 'owner_waitlist') && !ownerHint) {
+    if ((saved === 'tables' || saved === 'owner_reports' || saved === 'owner_users' || saved === 'owner_waitlist' || saved === 'owner_email_alerts') && !ownerHint) {
       return 'home';
     }
     if (!initialToken) {
@@ -608,6 +656,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [confirmedLaunchEvents, setConfirmedLaunchEvents] = useState<SpeedEvent[]>([]);
   const [ownerLaunchEvents, setOwnerLaunchEvents] = useState<SpeedEvent[]>([]);
   const [isFreeDuringLaunch, setIsFreeDuringLaunch] = useState<boolean>(true);
+  const [premiumPlusPromoActive, setPremiumPlusPromoActive] = useState<boolean>(false);
+  const [premiumPlusPromoStartDate, setPremiumPlusPromoStartDate] = useState<string>('2026-12-13');
+  const [premiumPlusPromoEndDate, setPremiumPlusPromoEndDate] = useState<string>('2026-12-27');
+  const [premiumPlusPromoDates, setPremiumPlusPromoDates] = useState<string>('December 13–27, 2026');
   const [paidMembershipsReturnedAt, setPaidMembershipsReturnedAt] = useState<number | null>(null);
   const [speedDatingLaunched, setSpeedDatingLaunched] = useState<boolean>(false);
   const [speedDatingLaunchedAt, setSpeedDatingLaunchedAt] = useState<number | null>(null);
@@ -621,6 +673,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = await res.json();
         if (data?.success && typeof data.freeDuringLaunch === 'boolean') {
           setIsFreeDuringLaunch(data.freeDuringLaunch);
+          setPremiumPlusPromoActive(Boolean(data.premiumPlusPromoActive));
+          if (typeof data.premiumPlusPromoStartDate === 'string') {
+            setPremiumPlusPromoStartDate(data.premiumPlusPromoStartDate);
+          }
+          if (typeof data.premiumPlusPromoEndDate === 'string') {
+            setPremiumPlusPromoEndDate(data.premiumPlusPromoEndDate);
+          }
+          if (typeof data.premiumPlusPromoDates === 'string') {
+            setPremiumPlusPromoDates(data.premiumPlusPromoDates);
+          }
           setPaidMembershipsReturnedAt(
             typeof data.paidMembershipsReturnedAt === 'number' ? data.paidMembershipsReturnedAt : null
           );
@@ -919,7 +981,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (localStorage.getItem(`${STORAGE_KEY_PREFIX}appMode`) !== 'production') {
         localStorage.setItem(`${STORAGE_KEY_PREFIX}appMode`, 'production');
       }
-      if (currentView === 'tables' || currentView === 'owner_reports' || currentView === 'owner_users' || currentView === 'owner_waitlist') {
+      if (currentView === 'tables' || currentView === 'owner_reports' || currentView === 'owner_users' || currentView === 'owner_waitlist' || currentView === 'owner_email_alerts') {
         setCurrentViewState('home');
       }
     }
@@ -937,7 +999,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const setCurrentView = (view: AppView) => {
-    const ownerOnlyViews: AppView[] = ['tables', 'owner_reports', 'owner_users', 'owner_waitlist'];
+    const ownerOnlyViews: AppView[] = ['tables', 'owner_reports', 'owner_users', 'owner_waitlist', 'owner_email_alerts'];
     const safeView: AppView = ownerOnlyViews.includes(view) && !isOwner ? 'home' : view;
     setCurrentViewState(safeView);
     if (typeof window !== 'undefined') {
@@ -955,6 +1017,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       safeView === 'owner_reports' ||
       safeView === 'owner_users' ||
       safeView === 'owner_waitlist' ||
+      safeView === 'owner_email_alerts' ||
       safeView === 'tables';
     if (!isEphemeralOrPublicDoc) {
       localStorage.setItem(`${STORAGE_KEY_PREFIX}currentView_${appMode}`, safeView);
@@ -1118,11 +1181,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearNotification = useCallback(() => setNotification(null), []);
 
-  // Access rule 1: Live Speed Dating is free for all signed-in members during launch;
-  // once paid memberships return, requires Premium Plus ($14.99/mo), active First-50 Premium+ reward, or Free Tester access
+  // Access rule 1: Live Speed Dating is unlocked free for email-verified members during Dec 13-27 promo,
+  // during launch free mode, or with Premium Plus ($14.99/mo), active First-50 reward, or Free Tester access
   const canAccessLiveSpeedDating = (user?: User | null): boolean => {
     const target = user !== undefined ? user : currentUser;
     if (!target) return false;
+    if (premiumPlusPromoActive && target.EmailVerified === true && !target.IsBanned) {
+      return true;
+    }
     if (isFreeDuringLaunch) return true;
     // Free tester access is kept strictly separate from paid subscription status
     if (target.IsTester || target.IsOwner || isOwner) return true;
@@ -1133,7 +1199,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Access rule 2: Private messaging only after mutual match; free for all signed-in members during launch,
-  // and requires eligible paid membership (Premium / Premium Plus), First-50 reward, or Free Tester once paid returns
+  // and requires eligible paid membership (Premium / Premium Plus), Dec 13-27 promo, First-50 reward, or Free Tester once paid returns
   const canAccessMessaging = (match: Match): { allowed: boolean; reason?: string } => {
     if (!currentUser) {
       return {
@@ -1157,6 +1223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isPaidOrTester = (u: User) =>
       u.SubscriptionTier === 'Premium' ||
       u.SubscriptionTier === 'Premium Plus' ||
+      Boolean(premiumPlusPromoActive && u.EmailVerified === true && !u.IsBanned) ||
       Boolean(u.LaunchOfferActive && (!u.LaunchOfferExpiresAt || Date.now() < u.LaunchOfferExpiresAt)) ||
       Boolean(u.IsTester) ||
       Boolean(u.IsOwner) ||
@@ -1585,7 +1652,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newEvent;
   };
 
-  const registerForEvent = (eventId: string): { success: boolean; message: string } => {
+  const registerForEvent = (eventId: string, side?: 'A' | 'B'): { success: boolean; message: string } => {
     if (!currentUser) {
       openAuthModal('signin');
       return { success: false, message: 'Please sign in or create an account to register.' };
@@ -1594,10 +1661,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!targetEvent) return { success: false, message: 'Event not found' };
 
     if (!canAccessLiveSpeedDating(currentUser)) {
-      showNotification('Event membership coming soon.', 'pink');
+      const accessMsg =
+        premiumPlusPromoActive && currentUser.EmailVerified !== true
+          ? 'Verify your email to unlock your free Dec 13–27 Premium Plus access.'
+          : 'Live speed dating requires an active Premium Plus ($14.99/mo) membership.';
+      showNotification(accessMsg, 'pink');
       return {
         success: false,
-        message: 'Event membership coming soon.',
+        message: accessMsg,
       };
     }
 
@@ -1621,17 +1692,107 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, message: 'You are already registered for this event.' };
     }
 
-    if (targetEvent.ParticipantsList.length >= targetEvent.MaxParticipants) {
-      return { success: false, message: 'Event is already at maximum capacity.' };
+    const seatStatus = getEventSeatStatus(targetEvent, users, currentUser.Gender);
+    if (seatStatus.blockReason) {
+      showNotification(seatStatus.blockReason, 'pink');
+      return { success: false, message: seatStatus.blockReason };
     }
 
-    setEvents(prev =>
-      prev.map(e =>
-        e.EventID === eventId
-          ? { ...e, ParticipantsList: [...e.ParticipantsList, currentUser.UserID] }
-          : e
-      )
-    );
+    let resolvedSide: 'A' | 'B' | null = null;
+    if (seatStatus.isSameGender) {
+      if (side === 'A') {
+        if (seatStatus.isSideAFull) {
+          showNotification(seatStatus.sideAFullLabel, 'pink');
+          return { success: false, message: seatStatus.sideAFullLabel };
+        }
+        resolvedSide = 'A';
+      } else if (side === 'B') {
+        if (seatStatus.isSideBFull) {
+          showNotification(seatStatus.sideBFullLabel, 'pink');
+          return { success: false, message: seatStatus.sideBFullLabel };
+        }
+        resolvedSide = 'B';
+      } else {
+        resolvedSide =
+          !seatStatus.isSideAFull && (seatStatus.isSideBFull || seatStatus.sideARegistered <= seatStatus.sideBRegistered)
+            ? 'A'
+            : 'B';
+      }
+    }
+
+    const userSeatGender = normalizeSeatGender(currentUser.Gender);
+    const applyOptimisticJoin = (e: SpeedEvent): SpeedEvent => {
+      if (e.EventID !== eventId || e.ParticipantsList.includes(currentUser.UserID)) return e;
+      if (seatStatus.isSameGender && resolvedSide) {
+        const nextA = resolvedSide === 'A' ? [...(e.SideAParticipants || []), currentUser.UserID] : [...(e.SideAParticipants || [])];
+        const nextB = resolvedSide === 'B' ? [...(e.SideBParticipants || []), currentUser.UserID] : [...(e.SideBParticipants || [])];
+        return {
+          ...e,
+          ParticipantsList: [...e.ParticipantsList, currentUser.UserID],
+          SideAParticipants: Array.from(new Set(nextA)),
+          SideBParticipants: Array.from(new Set(nextB)),
+          ...(typeof e.SideARegisteredCount === 'number'
+            ? { SideARegisteredCount: e.SideARegisteredCount + (resolvedSide === 'A' ? 1 : 0) }
+            : {}),
+          ...(typeof e.SideBRegisteredCount === 'number'
+            ? { SideBRegisteredCount: e.SideBRegisteredCount + (resolvedSide === 'B' ? 1 : 0) }
+            : {}),
+          ...(typeof e.MenRegisteredCount === 'number' && seatStatus.pairing === 'Men + Men'
+            ? { MenRegisteredCount: e.MenRegisteredCount + 1 }
+            : {}),
+          ...(typeof e.WomenRegisteredCount === 'number' && seatStatus.pairing === 'Women + Women'
+            ? { WomenRegisteredCount: e.WomenRegisteredCount + 1 }
+            : {}),
+        };
+      }
+      return {
+        ...e,
+        ParticipantsList: [...e.ParticipantsList, currentUser.UserID],
+        ...(typeof e.MenRegisteredCount === 'number'
+          ? { MenRegisteredCount: e.MenRegisteredCount + (userSeatGender === 'Man' ? 1 : 0) }
+          : {}),
+        ...(typeof e.WomenRegisteredCount === 'number'
+          ? { WomenRegisteredCount: e.WomenRegisteredCount + (userSeatGender === 'Woman' ? 1 : 0) }
+          : {}),
+      };
+    };
+
+    const revertOptimisticJoin = (e: SpeedEvent): SpeedEvent => {
+      if (e.EventID !== eventId || !e.ParticipantsList.includes(currentUser.UserID)) return e;
+      if (seatStatus.isSameGender && resolvedSide) {
+        return {
+          ...e,
+          ParticipantsList: e.ParticipantsList.filter(id => id !== currentUser.UserID),
+          SideAParticipants: (e.SideAParticipants || []).filter(id => id !== currentUser.UserID),
+          SideBParticipants: (e.SideBParticipants || []).filter(id => id !== currentUser.UserID),
+          ...(typeof e.SideARegisteredCount === 'number'
+            ? { SideARegisteredCount: Math.max(0, e.SideARegisteredCount - (resolvedSide === 'A' ? 1 : 0)) }
+            : {}),
+          ...(typeof e.SideBRegisteredCount === 'number'
+            ? { SideBRegisteredCount: Math.max(0, e.SideBRegisteredCount - (resolvedSide === 'B' ? 1 : 0)) }
+            : {}),
+          ...(typeof e.MenRegisteredCount === 'number' && seatStatus.pairing === 'Men + Men'
+            ? { MenRegisteredCount: Math.max(0, e.MenRegisteredCount - 1) }
+            : {}),
+          ...(typeof e.WomenRegisteredCount === 'number' && seatStatus.pairing === 'Women + Women'
+            ? { WomenRegisteredCount: Math.max(0, e.WomenRegisteredCount - 1) }
+            : {}),
+        };
+      }
+      return {
+        ...e,
+        ParticipantsList: e.ParticipantsList.filter(id => id !== currentUser.UserID),
+        ...(typeof e.MenRegisteredCount === 'number'
+          ? { MenRegisteredCount: Math.max(0, e.MenRegisteredCount - (userSeatGender === 'Man' ? 1 : 0)) }
+          : {}),
+        ...(typeof e.WomenRegisteredCount === 'number'
+          ? { WomenRegisteredCount: Math.max(0, e.WomenRegisteredCount - (userSeatGender === 'Woman' ? 1 : 0)) }
+          : {}),
+      };
+    };
+
+    setEvents(prev => prev.map(applyOptimisticJoin));
+    setConfirmedLaunchEvents(prev => prev.map(applyOptimisticJoin));
 
     setUsers(prev =>
       prev.map(u =>
@@ -1650,7 +1811,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-        }).catch(() => {});
+          body: JSON.stringify(resolvedSide ? { side: resolvedSide } : {}),
+        })
+          .then(async res => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) {
+              setEvents(prev => (data.event ? prev.map(e => (e.EventID === eventId ? data.event : e)) : prev.map(revertOptimisticJoin)));
+              setConfirmedLaunchEvents(prev =>
+                data.event ? prev.map(e => (e.EventID === eventId ? data.event : e)) : prev.map(revertOptimisticJoin)
+              );
+              setUsers(prev =>
+                prev.map(u =>
+                  u.UserID === currentUser.UserID
+                    ? { ...u, EventHistory: u.EventHistory.filter(id => id !== eventId) }
+                    : u
+                )
+              );
+              showNotification(data.error || 'Unable to register for this event.', 'pink');
+              return;
+            }
+            if (data.event) {
+              setEvents(prev => prev.map(e => (e.EventID === eventId ? data.event : e)));
+              setConfirmedLaunchEvents(prev => prev.map(e => (e.EventID === eventId ? data.event : e)));
+            }
+          })
+          .catch(() => {});
       }
     }
 
@@ -1667,9 +1852,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { registeredCount: 0, message: 'Please sign in or create an account to register.' };
     }
     if (!canAccessLiveSpeedDating(currentUser)) {
-      showNotification('Event membership coming soon.', 'pink');
+      const accessMsg =
+        premiumPlusPromoActive && currentUser.EmailVerified !== true
+          ? 'Verify your email to unlock your free Dec 13–27 Premium Plus access.'
+          : 'Live speed dating requires an active Premium Plus ($14.99/mo) membership.';
+      showNotification(accessMsg, 'pink');
       setCurrentView('pricing');
-      return { registeredCount: 0, message: 'Event membership coming soon.' };
+      return { registeredCount: 0, message: accessMsg };
     }
 
     if (!eventIds.length) {
@@ -1734,7 +1923,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           fetch(`/api/launch-events/${eventId}/leave`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}` },
-          }).catch(() => {});
+          })
+            .then(async res => {
+              const data = await res.json().catch(() => ({}));
+              if (res.ok && data.success && data.event) {
+                setEvents(prev => prev.map(e => (e.EventID === eventId ? data.event : e)));
+                setConfirmedLaunchEvents(prev => prev.map(e => (e.EventID === eventId ? data.event : e)));
+              }
+            })
+            .catch(() => {});
         }
       }
     }
@@ -1761,13 +1958,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {}
 
     const targetEvent = events.find(e => e.EventID === eventId);
-    setEvents(prev =>
-      prev.map(e =>
-        e.EventID === eventId
-          ? { ...e, ParticipantsList: e.ParticipantsList.filter(id => id !== currentUser.UserID) }
-          : e
-      )
-    );
+    const leavingSeatGender = normalizeSeatGender(currentUser.Gender);
+    const applyOptimisticLeave = (e: SpeedEvent): SpeedEvent => {
+      if (e.EventID !== eventId || !e.ParticipantsList.includes(currentUser.UserID)) return e;
+      const pairing = normalizeEventPairing(e.EventType, e.Pairing);
+      const wasSideA = (e.SideAParticipants || []).includes(currentUser.UserID);
+      const wasSideB = (e.SideBParticipants || []).includes(currentUser.UserID);
+      if (pairing === 'Men + Men' || pairing === 'Women + Women') {
+        return {
+          ...e,
+          ParticipantsList: e.ParticipantsList.filter(id => id !== currentUser.UserID),
+          SideAParticipants: (e.SideAParticipants || []).filter(id => id !== currentUser.UserID),
+          SideBParticipants: (e.SideBParticipants || []).filter(id => id !== currentUser.UserID),
+          ...(typeof e.SideARegisteredCount === 'number'
+            ? { SideARegisteredCount: Math.max(0, e.SideARegisteredCount - (wasSideA ? 1 : 0)) }
+            : {}),
+          ...(typeof e.SideBRegisteredCount === 'number'
+            ? { SideBRegisteredCount: Math.max(0, e.SideBRegisteredCount - (wasSideB ? 1 : 0)) }
+            : {}),
+          ...(typeof e.MenRegisteredCount === 'number' && pairing === 'Men + Men'
+            ? { MenRegisteredCount: Math.max(0, e.MenRegisteredCount - 1) }
+            : {}),
+          ...(typeof e.WomenRegisteredCount === 'number' && pairing === 'Women + Women'
+            ? { WomenRegisteredCount: Math.max(0, e.WomenRegisteredCount - 1) }
+            : {}),
+        };
+      }
+      return {
+        ...e,
+        ParticipantsList: e.ParticipantsList.filter(id => id !== currentUser.UserID),
+        ...(typeof e.MenRegisteredCount === 'number'
+          ? { MenRegisteredCount: Math.max(0, e.MenRegisteredCount - (leavingSeatGender === 'Man' ? 1 : 0)) }
+          : {}),
+        ...(typeof e.WomenRegisteredCount === 'number'
+          ? { WomenRegisteredCount: Math.max(0, e.WomenRegisteredCount - (leavingSeatGender === 'Woman' ? 1 : 0)) }
+          : {}),
+      };
+    };
+    setEvents(prev => prev.map(applyOptimisticLeave));
+    setConfirmedLaunchEvents(prev => prev.map(applyOptimisticLeave));
     setUsers(prev =>
       prev.map(u =>
         u.UserID === currentUser.UserID
@@ -1789,10 +2018,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const currentRound = rounds.find(r => r.RoundID === roundId);
     if (!currentRound) return { success: false };
 
-    // Find candidate users not currently in this round, not blocked, not self
+    // Exclude anyone already paired with the current user in this event
+    const priorEventPartnerIds = new Set<string>();
+    rounds.forEach(r => {
+      if (r.EventID === currentRound.EventID && (r.UserA === currentUser.UserID || r.UserB === currentUser.UserID)) {
+        const pid = r.UserA === currentUser.UserID ? r.UserB : r.UserA;
+        if (pid) priorEventPartnerIds.add(pid);
+      }
+    });
+
+    // Find candidate users not already paired in this event, not blocked, not self
     const candidates = users.filter(
       u => u.UserID !== currentUser.UserID &&
            u.UserID !== currentRound.UserB &&
+           !priorEventPartnerIds.has(u.UserID) &&
            !blockedUserIds.includes(u.UserID)
     );
 
@@ -1860,13 +2099,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       candidatePartners = preferredPartner ? [preferredPartner, ...otherAuthorized] : otherAuthorized;
     } else if (appMode === 'production') {
       // Production mode: Connect real consenting, mutually compatible registered members only
-      candidatePartners = users.filter(
-        u =>
-          targetEvent.ParticipantsList.includes(u.UserID) &&
-          u.UserID !== currentUser.UserID &&
-          !blockedUserIds.includes(u.UserID) &&
-          areUsersCompatible(currentUser, u, targetEvent)
-      );
+      const pairing = normalizeEventPairing(targetEvent.EventType, targetEvent.Pairing);
+      if (pairing === 'Men + Men' || pairing === 'Women + Women') {
+        const { sideA, sideB } = getParticipantSideLists(targetEvent, users);
+        const sideASorted = [...sideA].sort((a, b) => a.localeCompare(b));
+        const sideBSorted = [...sideB].sort((a, b) => a.localeCompare(b));
+        const isFirstSide = sideASorted.includes(currentUser.UserID);
+        const mySide = isFirstSide ? sideASorted : sideBSorted;
+        const otherSideIds = isFirstSide ? sideBSorted : sideASorted;
+        const compatibleSorted = otherSideIds
+          .map(uid => users.find(u => u.UserID === uid))
+          .filter((u): u is User => Boolean(u && !blockedUserIds.includes(u.UserID) && areUsersCompatible(currentUser, u, targetEvent)))
+          .sort((a, b) => a.UserID.localeCompare(b.UserID));
+        const myIdx = mySide.indexOf(currentUser.UserID);
+        const count = compatibleSorted.length;
+        if (count > 0 && myIdx >= 0) {
+          const rotated: User[] = [];
+          for (let r = 0; r < count; r++) {
+            const partnerIdx = isFirstSide
+              ? (myIdx + r) % count
+              : (myIdx - r + count * 100) % count;
+            rotated.push(compatibleSorted[partnerIdx]);
+          }
+          candidatePartners = rotated;
+        } else {
+          candidatePartners = compatibleSorted;
+        }
+      } else {
+        const compatibleSorted = users
+          .filter(
+            u =>
+              targetEvent.ParticipantsList.includes(u.UserID) &&
+              u.UserID !== currentUser.UserID &&
+              !blockedUserIds.includes(u.UserID) &&
+              areUsersCompatible(currentUser, u, targetEvent)
+          )
+          .sort((a, b) => a.UserID.localeCompare(b.UserID));
+
+        // Deterministic mirrored round-robin rotation for opposite-group straight events
+        // so e.g. 3 men and 3 women agree on distinct partners across all rounds with no duplicates
+        const peerGroupSorted = users
+          .filter(
+            u =>
+              targetEvent.ParticipantsList.includes(u.UserID) &&
+              u.Gender === currentUser.Gender &&
+              u.InterestedIn === currentUser.InterestedIn
+          )
+          .sort((a, b) => a.UserID.localeCompare(b.UserID));
+        const myPeerIdx = peerGroupSorted.findIndex(u => u.UserID === currentUser.UserID);
+        const count = compatibleSorted.length;
+
+        if (count > 0 && myPeerIdx >= 0 && currentUser.Gender !== 'Non-Binary' && currentUser.InterestedIn !== 'Everyone') {
+          const rotated: User[] = [];
+          const isFirstSide = currentUser.Gender === 'Man';
+          for (let r = 0; r < count; r++) {
+            const partnerIdx = isFirstSide
+              ? (myPeerIdx + r) % count
+              : (myPeerIdx - r + count * 100) % count;
+            rotated.push(compatibleSorted[partnerIdx]);
+          }
+          candidatePartners = rotated;
+        } else {
+          candidatePartners = compatibleSorted;
+        }
+      }
     } else {
       // Demonstration mode: Curated simulated partners strictly matching category & orientation
       if (targetEvent.EventType === '30 & Older' || targetEvent.MinAge >= 30) {
@@ -2034,9 +2330,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             partnerId = availablePartners[partnerIdx].UserID;
             partnerIdx++;
           } else {
-            const fallback = users.find(u => u.UserID !== meId && !blockedUserIds.includes(u.UserID));
-            partnerId = fallback ? fallback.UserID : 'usr_02';
+            const fallback = users.find(
+              u => u.UserID !== meId && !blockedUserIds.includes(u.UserID) && !existingPartners.has(u.UserID)
+            );
+            partnerId = fallback ? fallback.UserID : '';
           }
+        }
+        if (partnerId) {
+          existingPartners.add(partnerId);
         }
 
         const roundStart = new Date(baseTime + (rNum - 1) * (duration + breakDuration) * 1000).toISOString();
@@ -2079,12 +2380,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!targetEvent) return false;
 
     if (!canAccessLiveSpeedDating(currentUser)) {
-      showNotification('Event membership coming soon.', 'pink');
+      const accessMsg =
+        premiumPlusPromoActive && currentUser.EmailVerified !== true
+          ? 'Verify your email to unlock your free Dec 13–27 Premium Plus access.'
+          : 'Live speed dating requires an active Premium Plus ($14.99/mo) membership.';
+      showNotification(accessMsg, 'pink');
       setCurrentView('pricing');
       return false;
     }
 
     if (!targetEvent.ParticipantsList.includes(currentUser.UserID)) {
+      const seatStatus = getEventSeatStatus(targetEvent, users, currentUser.Gender);
+      if (seatStatus.blockReason) {
+        showNotification(seatStatus.blockReason, 'pink');
+        return false;
+      }
       setEvents(prev =>
         prev.map(e =>
           e.EventID === eventId
@@ -2110,11 +2420,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map(e => (e.EventID === eventId ? { ...e, EventStatus: 'Live', RoundsGenerated: true } : e))
     );
 
-    const myRounds = rounds.filter(
-      r => r.EventID === eventId && (r.UserA === currentUser.UserID || r.UserB === currentUser.UserID)
-    );
+    const targetRoundCount = targetEvent.TotalRounds || 5;
+    const myRounds = rounds
+      .filter(r => r.EventID === eventId && (r.UserA === currentUser.UserID || r.UserB === currentUser.UserID))
+      .sort((a, b) => a.RoundNumber - b.RoundNumber);
     let eventRounds = myRounds;
-    if (eventId === 'evt_staging_dev' || eventId.startsWith('evt_staging_') || myRounds.length < 5) {
+    if (eventId === 'evt_staging_dev' || eventId.startsWith('evt_staging_') || myRounds.length !== targetRoundCount) {
       eventRounds = generateRoundsForEvent(eventId);
     }
 
@@ -2125,11 +2436,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return myVote === null || myVote === undefined;
     });
 
-    // If all 5 scheduled rounds are completed and voted, go straight to match results
-    if (uncompletedIdx === -1 && eventRounds.length >= 5) {
+    // If all scheduled rounds are completed and voted, go straight to match results
+    if (uncompletedIdx === -1 && eventRounds.length >= targetRoundCount) {
       setSelectedEventId(eventId);
       setCurrentView('results');
-      showNotification('All 5 speed dating rounds complete! Revealing mutual matches...', 'pink');
+      showNotification(`All ${targetRoundCount} speed dating rounds complete! Revealing mutual matches...`, 'pink');
       return true;
     }
 
@@ -3621,11 +3932,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     EventEndTime?: string;
     TimeZone?: string;
     MaxParticipants?: number;
+    MenSeats?: number;
+    WomenSeats?: number;
     EventType: EventType;
+    Pairing?: EventPairing;
     Description?: string;
     MinAge?: number;
     MaxAge?: number;
     LocationName?: string;
+    TotalRounds?: number;
     Confirmed?: boolean;
   }): Promise<{ success: boolean; event?: SpeedEvent; error?: string }> => {
     const token = authToken || localStorage.getItem(`${STORAGE_KEY_PREFIX}authToken`);
@@ -3652,6 +3967,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: true, event: data.event };
     } catch (err: any) {
       const errMsg = err?.message || 'Network error scheduling launch event.';
+      showNotification(errMsg, 'pink');
+      return { success: false, error: errMsg };
+    }
+  }, [isOwner, authToken, refreshLaunchEvents, showNotification]);
+
+  const updateLaunchEvent = useCallback(async (
+    eventId: string,
+    payload: {
+      EventName?: string;
+      DayOfWeek?: 'Friday' | 'Saturday' | 'Sunday';
+      EventDate?: string;
+      EventStartTime?: string;
+      EventEndTime?: string;
+      TimeZone?: string;
+      MaxParticipants?: number;
+      MenSeats?: number;
+      WomenSeats?: number;
+      EventType?: EventType;
+      Pairing?: EventPairing;
+      Description?: string;
+      MinAge?: number;
+      MaxAge?: number;
+      LocationName?: string;
+      TotalRounds?: number;
+      Confirmed?: boolean;
+    }
+  ): Promise<{ success: boolean; event?: SpeedEvent; error?: string }> => {
+    const token = authToken || localStorage.getItem(`${STORAGE_KEY_PREFIX}authToken`);
+    if (!isOwner || !token) {
+      return { success: false, error: 'Owner authorization required.' };
+    }
+    try {
+      const res = await fetch(`/api/owner/launch-events/${eventId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const errMsg = data.error || 'Failed to update launch event.';
+        showNotification(errMsg, 'pink');
+        return { success: false, error: errMsg };
+      }
+      await refreshLaunchEvents();
+      showNotification(data.message || 'Launch event updated.', 'success');
+      return { success: true, event: data.event };
+    } catch (err: any) {
+      const errMsg = err?.message || 'Network error updating launch event.';
       showNotification(errMsg, 'pink');
       return { success: false, error: errMsg };
     }
@@ -4087,9 +4453,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ownerLaunchEvents,
         refreshLaunchEvents,
         scheduleLaunchEvent,
+        updateLaunchEvent,
         confirmLaunchEvent,
         deleteLaunchEvent,
         isFreeDuringLaunch,
+        premiumPlusPromoActive,
+        premiumPlusPromoStartDate,
+        premiumPlusPromoEndDate,
+        premiumPlusPromoDates,
         paidMembershipsReturnedAt,
         speedDatingLaunched,
         speedDatingLaunchedAt,

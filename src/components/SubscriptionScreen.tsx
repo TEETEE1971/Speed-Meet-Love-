@@ -69,6 +69,7 @@ export const SubscriptionScreen: React.FC = () => {
     setCurrentView,
     confirmedLaunchEvents,
     isFreeDuringLaunch,
+    premiumPlusPromoActive,
   } = useApp();
 
   const [loadingTier, setLoadingTier] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export const SubscriptionScreen: React.FC = () => {
   const [selectedPlanToCheckout, setSelectedPlanToCheckout] = useState<SubscriptionTier | null>(null);
   const [stripeConfigError, setStripeConfigError] = useState<string | null>(null);
   const [stripeConfig, setStripeConfig] = useState<StripeConfigResponse | null>(null);
-  const isWaitlistModeActive = confirmedLaunchEvents.length === 0;
+  const isWaitlistModeActive = confirmedLaunchEvents.length === 0 && !premiumPlusPromoActive;
 
   const currentTier = currentUser?.SubscriptionTier || 'Free';
   const isTester = Boolean(currentUser?.IsTester || isOwner);
@@ -174,14 +175,16 @@ export const SubscriptionScreen: React.FC = () => {
       return;
     }
     showNotification(
-      '💕 You already have full free access during launch! Browse, match, and message with no card required. Live speed-dating events launch soon — once we have enough members!',
+      premiumPlusPromoActive
+        ? '💕 Premium is free during launch, and Premium Plus is FREE for 14 days (December 13–27) for verified members — including nightly 7 PM ET speed-dating events!'
+        : '💕 You already have full free access during launch with no card required!',
       'success'
     );
     setCurrentView(destination);
   };
 
   const handleSelectPlan = async (tier: SubscriptionTier) => {
-    if (isFreeDuringLaunch) {
+    if (isFreeDuringLaunch || (tier === 'Premium Plus' && premiumPlusPromoActive)) {
       handleJoinFreeDuringLaunch(tier === 'Premium Plus' ? 'friday' : tier === 'Premium' ? 'messages' : 'browse');
       return;
     }
@@ -327,62 +330,64 @@ export const SubscriptionScreen: React.FC = () => {
       premium: isFreeDuringLaunch
         ? { text: 'Free during launch (reg. $9.99/mo)', tone: 'pink' }
         : { text: 'Unlocked (with paid matches)', tone: 'pink' },
-      premiumPlus: isFreeDuringLaunch
+      premiumPlus: premiumPlusPromoActive
+        ? { text: 'Active & Free Dec 13–27 (reg. $14.99/mo)', tone: 'pink' }
+        : isFreeDuringLaunch
         ? { text: 'Free during launch (reg. $14.99/mo)', tone: 'pink' }
         : { text: 'Unlocked (with paid matches)', tone: 'pink' },
     },
     {
-      feature: isWaitlistModeActive
+      feature: premiumPlusPromoActive
+        ? 'Live Speed Dating Schedule (Nightly 7 PM ET)'
+        : isWaitlistModeActive
         ? 'Live Speed Dating Schedule'
-        : 'Speed Dating Schedule (3 Nights Weekly)',
+        : 'Speed Dating Schedule (7 PM ET)',
       free: { text: 'No', tone: 'neutral' },
       premium: { text: 'No', tone: 'neutral' },
-      premiumPlus: isFreeDuringLaunch
-        ? { text: 'Coming soon — launches with enough members', tone: 'amber' }
+      premiumPlus: premiumPlusPromoActive
+        ? { text: 'Every night at 7:00 PM ET · One 5-min date (Free Dec 13–27)', tone: 'emerald' }
+        : isFreeDuringLaunch
+        ? { text: 'Nightly at 7:00 PM EST', tone: 'amber' }
         : isWaitlistModeActive
-        ? { text: 'First event date coming soon', tone: 'amber' }
-        : { text: 'Fri, Sat & Sun at 7:00 PM EST', tone: 'amber' },
+        ? { text: '7:00 PM EST', tone: 'amber' }
+        : { text: '7:00 PM EST', tone: 'amber' },
     },
     {
       feature: isWaitlistModeActive
         ? 'Event Registration & Night Selection'
-        : 'Choose Nights & Multi-Night Registration',
+        : 'Choose Nights & Event Registration',
       free: { text: 'No', tone: 'neutral' },
       premium: { text: 'No', tone: 'neutral' },
-      premiumPlus: isFreeDuringLaunch
-        ? { text: 'Coming soon', tone: 'amber' }
+      premiumPlus: premiumPlusPromoActive
+        ? { text: 'Active & Free (Dec 13–27)', tone: 'emerald' }
+        : isFreeDuringLaunch
+        ? { text: 'Included during launch', tone: 'amber' }
         : isWaitlistModeActive
-        ? { text: 'First event date coming soon', tone: 'amber' }
-        : { text: 'Included (Attend 1, 2, or all 3)', tone: 'amber' },
+        ? { text: 'Included', tone: 'amber' }
+        : { text: 'Included', tone: 'amber' },
     },
     {
       feature: '5-Minute Video Rounds & Up to 2-Min Break',
       free: { text: 'No', tone: 'neutral' },
       premium: { text: 'No', tone: 'neutral' },
-      premiumPlus: isFreeDuringLaunch
-        ? { text: 'Coming soon', tone: 'amber' }
-        : isWaitlistModeActive
-        ? { text: 'First event date coming soon', tone: 'amber' }
+      premiumPlus: premiumPlusPromoActive
+        ? { text: 'Active & Free (Dec 13–27)', tone: 'emerald' }
         : { text: 'Active', tone: 'amber' },
     },
     {
       feature: 'Consent-Based Next Date & Waiting Room',
       free: { text: 'No', tone: 'neutral' },
       premium: { text: 'No', tone: 'neutral' },
-      premiumPlus: isFreeDuringLaunch
-        ? { text: 'Coming soon', tone: 'amber' }
-        : isWaitlistModeActive
-        ? { text: 'First event date coming soon', tone: 'amber' }
+      premiumPlus: premiumPlusPromoActive
+        ? { text: 'Active & Free (No auto-start)', tone: 'emerald' }
         : { text: 'Included (No auto-start)', tone: 'amber' },
     },
     {
       feature: 'Round Skip & Replay Perks',
       free: { text: 'No', tone: 'neutral' },
       premium: { text: 'No', tone: 'neutral' },
-      premiumPlus: isFreeDuringLaunch
-        ? { text: 'Coming soon', tone: 'amber' }
-        : isWaitlistModeActive
-        ? { text: 'First event date coming soon', tone: 'amber' }
+      premiumPlus: premiumPlusPromoActive
+        ? { text: 'Active & Free (Dec 13–27)', tone: 'emerald' }
         : { text: 'Included', tone: 'amber' },
     },
   ];
@@ -434,21 +439,25 @@ export const SubscriptionScreen: React.FC = () => {
       )}
 
       {/* Prominent Free During Launch Banner */}
-      {isFreeDuringLaunch && (
+      {(isFreeDuringLaunch || premiumPlusPromoActive) && (
         <div className="rounded-3xl bg-gradient-to-r from-[#DC2626] via-[#E11D48] to-[#FF2E93] text-white p-6 sm:p-8 shadow-xl border-2 border-rose-200 text-center space-y-3">
           <h2 className="text-2xl sm:text-3xl font-black text-white font-heading tracking-tight">
-            💕 Free During Launch!
+            {isFreeDuringLaunch ? '💕 Free During Launch!' : '💕 Premium Plus FREE Dec 13–27!'}
           </h2>
           <p className="text-sm sm:text-base font-bold text-rose-50 max-w-2xl mx-auto leading-relaxed">
-            Browse singles and connect with mutual matches — all free while our community grows. No card required. Live speed-dating events launch as soon as we have enough members!
+            {isFreeDuringLaunch
+              ? premiumPlusPromoActive
+                ? 'Premium is free during launch — browse singles and connect with mutual matches with no card required. Plus, Premium Plus is FREE for 14 days, December 13–27, including a live speed-dating event every night at 7 PM Eastern — one 5-minute date each night.'
+                : 'Premium is free during launch — browse singles and connect with mutual matches with no card required. Nightly live speed-dating events run at 7 PM Eastern.'
+              : 'Premium Plus is FREE for 14 days, December 13–27, for every email-verified member — including a live speed-dating event every night at 7 PM Eastern (one 5-minute date each night), with no card required.'}
           </p>
           <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => handleJoinFreeDuringLaunch('browse')}
+              onClick={() => handleJoinFreeDuringLaunch(premiumPlusPromoActive ? 'friday' : 'browse')}
               className="px-7 py-3 rounded-full bg-white hover:bg-rose-50 text-[#BE123C] font-black text-sm shadow-lg cursor-pointer transition-transform active:scale-95"
             >
-              Join Free
+              {isAuthenticated ? (premiumPlusPromoActive ? 'View Nightly 7 PM Events' : 'Browse Free') : 'Join Free'}
             </button>
             <span className="text-xs font-bold text-white/95 bg-black/20 px-3.5 py-2 rounded-full border border-white/25">
               Regular future prices ($9.99 / $14.99) saved below · $0 today
@@ -465,9 +474,9 @@ export const SubscriptionScreen: React.FC = () => {
         </div>
 
         <h1 className="text-3xl sm:text-5xl font-bold text-[#111827] tracking-tight font-heading">
-          {isFreeDuringLaunch ? (
+          {isFreeDuringLaunch || premiumPlusPromoActive ? (
             <>
-              Free During Launch —{' '}
+              {isFreeDuringLaunch ? 'Free During Launch — ' : 'Premium Plus Free Dec 13–27 — '}
               <span className="bg-gradient-to-r from-[#BE185D] via-[#E11D48] to-[#B91C1C] bg-clip-text text-transparent">
                 Future Plans Saved
               </span>
@@ -484,7 +493,11 @@ export const SubscriptionScreen: React.FC = () => {
 
         <p className="text-sm sm:text-base text-[#111827] font-medium max-w-2xl mx-auto">
           {isFreeDuringLaunch
-            ? 'Every new and existing member currently receives free access to browsing and mutual-match messaging—with no credit card required. Live speed-dating events come with Premium Plus and launch as soon as we have enough members. Our standard future rates ($9.99/mo Premium and $14.99/mo Premium Plus) are saved below for when paid memberships return.'
+            ? premiumPlusPromoActive
+              ? 'Premium is free during launch with no credit card required. Plus, Premium Plus is FREE for 14 days (December 13–27) for every email-verified member — including a live speed-dating event every night at 7 PM Eastern (one 5-minute date each night). Our standard rates ($9.99/mo Premium and $14.99/mo Premium Plus) are saved below.'
+              : 'Every new and existing member currently receives free access during launch with no credit card required. Our standard future rates ($9.99/mo Premium and $14.99/mo Premium Plus) are saved below for when paid memberships return.'
+            : premiumPlusPromoActive
+            ? 'Premium Plus is FREE for 14 days (December 13–27) for every email-verified member — including a live speed-dating event every night at 7 PM Eastern (one 5-minute date each night), no card required. Standard rates resume after December 27.'
             : 'Free allows browsing and seeing mutual matches. Upgrade to Premium ($9.99/mo) for private messaging after mutual matches, or Premium Plus ($14.99/mo) for live speed-dating events.'}
         </p>
 
@@ -610,8 +623,18 @@ export const SubscriptionScreen: React.FC = () => {
                     <span><strong>Private messaging unlocked</strong> after mutual matches during launch</span>
                   </div>
                   <div className="flex items-start gap-2.5">
-                    <X className="w-4 h-4 text-[#111827] shrink-0 mt-0.5" />
-                    <span><strong>Live speed-dating events</strong> — coming soon with Premium Plus</span>
+                    {premiumPlusPromoActive ? (
+                      <Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" />
+                    ) : (
+                      <X className="w-4 h-4 text-[#111827] shrink-0 mt-0.5" />
+                    )}
+                    <span>
+                      {premiumPlusPromoActive ? (
+                        <><strong>Live speed-dating events</strong> — FREE Dec 13–27 with Premium Plus (nightly at 7 PM Eastern)</>
+                      ) : (
+                        <><strong>Live speed-dating events</strong> — included with Premium Plus</>
+                      )}
+                    </span>
                   </div>
                 </>
               ) : (
@@ -728,7 +751,13 @@ export const SubscriptionScreen: React.FC = () => {
               {isFreeDuringLaunch ? (
                 <div className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" />
-                  <span><strong>Coming soon:</strong> Live speed-dating events launch with Premium Plus — first 50 verified members get 30 days free!</span>
+                  <span>
+                    {premiumPlusPromoActive ? (
+                      <><strong>Free Dec 13–27:</strong> Premium Plus is also FREE for 14 days — including nightly 7 PM ET events, and first 50 verified members get 30 days free!</>
+                    ) : (
+                      <><strong>Nightly events at 7 PM ET:</strong> Live speed-dating events run with Premium Plus — first 50 verified members get 30 days free!</>
+                    )}
+                  </span>
                 </div>
               ) : (
                 <div className="flex items-start gap-2.5 text-[#111827] font-medium pt-1">
@@ -791,8 +820,10 @@ export const SubscriptionScreen: React.FC = () => {
         >
           {/* Ribbon */}
           <div className="absolute -top-3 right-6 bg-gradient-to-r from-[#B45309] to-[#BE185D] text-white font-bold text-[10px] px-3 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
-            {isFreeDuringLaunch
-              ? '💕 Launching Soon'
+            {premiumPlusPromoActive
+              ? '💕 Free Dec 13–27'
+              : isFreeDuringLaunch
+              ? '💕 Free During Launch'
               : currentTier === 'Premium Plus'
               ? 'Active Plan'
               : 'Live Speed Dating'}
@@ -807,7 +838,13 @@ export const SubscriptionScreen: React.FC = () => {
                 </span>
                 <h3 className="text-2xl font-bold text-[#111827] font-heading mt-0.5">PREMIUM PLUS</h3>
               </div>
-              {hasDeferredFirst50Grant && currentUser?.LaunchOfferGrantNumber ? (
+              {premiumPlusPromoActive ? (
+                <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#065F46] border border-emerald-300 font-bold">
+                  {currentUser && currentUser.EmailVerified !== true && !isOwner && !currentUser.IsTester
+                    ? 'Verify Email'
+                    : 'Active & Free'}
+                </span>
+              ) : hasDeferredFirst50Grant && currentUser?.LaunchOfferGrantNumber ? (
                 <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-amber-100 text-[#92400E] border border-amber-300 font-bold">
                   Saved · #{currentUser.LaunchOfferGrantNumber}
                 </span>
@@ -819,17 +856,30 @@ export const SubscriptionScreen: React.FC = () => {
             </div>
 
             <div>
-              {isFreeDuringLaunch ? (
+              {premiumPlusPromoActive ? (
                 <div className="space-y-1">
                   <div className="flex items-baseline gap-2 flex-wrap">
-                    <span className="text-4xl font-extrabold text-[#BE185D] font-heading">$14.99</span>
-                    <span className="text-xs font-bold text-[#111827]">/ month</span>
-                    <span className="text-xs font-bold text-[#92400E] bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
-                      Launching Soon
+                    <span className="text-4xl font-extrabold text-[#BE185D] font-heading">$0</span>
+                    <span className="text-sm font-bold text-slate-500 line-through">$14.99/mo</span>
+                    <span className="text-xs font-bold text-[#065F46] bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded-full">
+                      Active &amp; Free · Dec 13–27
                     </span>
                   </div>
                   <p className="text-xs text-[#111827] font-semibold">
-                    Events start when we have enough members. First 50 verified members get Premium Plus free for 30 days at launch · No card required
+                    FREE for 14 days (December 13–27) for email-verified members — includes a live speed-dating event every night at 7 PM Eastern (one 5-minute date each night). First 50 verified members still get 30 days free · No card required
+                  </p>
+                </div>
+              ) : isFreeDuringLaunch ? (
+                <div className="space-y-1">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <span className="text-4xl font-extrabold text-[#BE185D] font-heading">$0</span>
+                    <span className="text-sm font-bold text-slate-500 line-through">$14.99/mo</span>
+                    <span className="text-xs font-bold text-[#065F46] bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded-full">
+                      Free During Launch
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#111827] font-semibold">
+                    Nightly live speed-dating events run at 7 PM Eastern. First 50 verified members get Premium Plus free for 30 days at launch · No card required
                   </p>
                 </div>
               ) : (
@@ -857,7 +907,7 @@ export const SubscriptionScreen: React.FC = () => {
               <div className="flex items-start gap-2.5">
                 <Calendar className="w-4 h-4 text-[#BE123C] shrink-0 mt-0.5" />
                 <span className="font-semibold text-[#111827]">
-                  <strong>Scheduled Live Speed Dating Mixers</strong>
+                  <strong>Scheduled Live Speed Dating Events (Nightly 7 PM ET)</strong>
                 </span>
               </div>
               <div className="flex items-start gap-2.5">
@@ -882,7 +932,35 @@ export const SubscriptionScreen: React.FC = () => {
           </div>
 
           <div className="pt-6 space-y-2.5">
-            {isFreeDuringLaunch ? (
+            {premiumPlusPromoActive ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isAuthenticated) {
+                      openAuthModal('signup');
+                    } else if (currentUser?.EmailVerified !== true && !isOwner && !currentUser?.IsTester) {
+                      setIsEmailVerificationModalOpen(true);
+                    } else {
+                      handleJoinFreeDuringLaunch('friday');
+                    }
+                  }}
+                  className="w-full py-3.5 rounded-2xl btn-pink-gradient font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-white" />
+                  <span>
+                    {!isAuthenticated
+                      ? 'Join Free for Dec 13–27 Events'
+                      : currentUser?.EmailVerified !== true && !isOwner && !currentUser?.IsTester
+                      ? 'Verify Email for Free Premium Plus'
+                      : 'Active & Free — View Nightly 7 PM Events'}
+                  </span>
+                </button>
+                <p className="text-[11px] text-center text-[#111827] font-semibold">
+                  Free Dec 13–27 for email-verified members · No card required. First 50 verified members get Premium Plus free for 30 days at launch.
+                </p>
+              </>
+            ) : isFreeDuringLaunch ? (
               <>
                 <button
                   type="button"
@@ -890,10 +968,10 @@ export const SubscriptionScreen: React.FC = () => {
                   className="w-full py-3.5 rounded-2xl btn-pink-gradient font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-white" />
-                  <span>Get Ready for Events</span>
+                  <span>View Speed-Dating Events</span>
                 </button>
                 <p className="text-[11px] text-center text-[#111827] font-semibold">
-                  Speed-dating events launch when we have enough members. First 50 verified members get Premium Plus free for 30 days at launch.
+                  Nightly live speed-dating events run at 7 PM Eastern. First 50 verified members get Premium Plus free for 30 days at launch.
                 </p>
               </>
             ) : currentTier === 'Premium Plus' ? (
@@ -972,8 +1050,14 @@ export const SubscriptionScreen: React.FC = () => {
             {
               key: 'premiumPlus' as const,
               title: 'Premium Plus',
-              price: isFreeDuringLaunch ? '$0 (Reg. $14.99)' : '$14.99/mo',
-              subtitle: isFreeDuringLaunch
+              price: premiumPlusPromoActive
+                ? '$0 Free Dec 13–27 (Reg. $14.99)'
+                : isFreeDuringLaunch
+                ? '$0 (Reg. $14.99)'
+                : '$14.99/mo',
+              subtitle: premiumPlusPromoActive
+                ? 'Active & Free Dec 13–27 · Nightly 7 PM ET events'
+                : isFreeDuringLaunch
                 ? 'Free during launch · $14.99/mo saved for later'
                 : 'Full access to live speed-dating events & chat',
               borderClass: 'border-amber-300 bg-[#FFF8FA]',
@@ -1077,9 +1161,7 @@ export const SubscriptionScreen: React.FC = () => {
               </div>
               <p className="text-[#111827] font-medium">
                 {selectedPlanToCheckout === 'Premium Plus'
-                  ? isWaitlistModeActive
-                    ? 'First event date coming soon. Includes live 5-minute video rounds and private messaging once events begin.'
-                    : 'Unlocks scheduled live speed dating (5-minute video rounds) and private messaging.'
+                  ? 'Unlocks scheduled live speed dating (5-minute video rounds) and private messaging.'
                   : 'Unlocks private messaging after mutual likes with other paid members.'}
               </p>
             </div>

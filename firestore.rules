@@ -223,17 +223,25 @@ service cloud.firestore {
       return data.keys().hasAll(['EventID', 'EventName', 'EventDate', 'Confirmed', 'CreatedAt']) &&
         data.keys().hasOnly([
           'EventID', 'EventName', 'DayOfWeek', 'EventDate', 'EventStartTime', 'EventEndTime',
-          'TimeZone', 'MaxParticipants', 'ParticipantsList', 'EventStatus', 'RoundsGenerated',
-          'HostID', 'EventType', 'Description', 'TotalRounds', 'RoundDurationSeconds',
-          'BreakDurationSeconds', 'MinAge', 'MaxAge', 'LocationName', 'Confirmed',
-          'ConfirmedAt', 'IsManualLaunch', 'CreatedAt', 'CreatedBy'
+          'TimeZone', 'MaxParticipants', 'MenSeats', 'WomenSeats', 'Pairing',
+          'SideAParticipants', 'SideBParticipants', 'ParticipantsList', 'EventStatus',
+          'RoundsGenerated', 'HostID', 'EventType', 'Description', 'TotalRounds',
+          'RoundDurationSeconds', 'BreakDurationSeconds', 'MinAge', 'MaxAge',
+          'AgeRangeCustomized', 'LocationName', 'Confirmed', 'ConfirmedAt',
+          'IsManualLaunch', 'CreatedAt', 'CreatedBy'
         ]) &&
         isValidId(data.EventID) &&
         data.EventName is string && data.EventName.size() >= 1 && data.EventName.size() <= 160 &&
         data.EventDate is string && data.EventDate.size() >= 8 && data.EventDate.size() <= 20 &&
         data.Confirmed is bool &&
         data.CreatedAt is number && data.CreatedAt > 0 &&
-        (!('ParticipantsList' in data) || (data.ParticipantsList is list && data.ParticipantsList.size() <= 200));
+        isOptionalNumber(data, 'MenSeats', 0, 500) &&
+        isOptionalNumber(data, 'WomenSeats', 0, 500) &&
+        (!('Pairing' in data) || data.Pairing in ['Men + Women', 'Men + Men', 'Women + Women']) &&
+        isOptionalBool(data, 'AgeRangeCustomized') &&
+        (!('SideAParticipants' in data) || (data.SideAParticipants is list && data.SideAParticipants.size() <= 500)) &&
+        (!('SideBParticipants' in data) || (data.SideBParticipants is list && data.SideBParticipants.size() <= 500)) &&
+        (!('ParticipantsList' in data) || (data.ParticipantsList is list && data.ParticipantsList.size() <= 1000));
     }
 
     match /users/{userId} {
@@ -343,6 +351,23 @@ service cloud.firestore {
     match /launch_offer_config/{configId} {
       allow get, list: if isFounderAdmin();
       allow create, update, delete: if isFounderAdmin();
+    }
+
+    function isValidEmailAlert(data) {
+      return data.keys().hasAll(['id', 'email', 'source', 'createdAt', 'signedUpAt']) &&
+        data.keys().hasOnly(['id', 'email', 'source', 'createdAt', 'signedUpAt']) &&
+        isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.source in ['Home', 'Events'] &&
+        data.createdAt is number && data.createdAt > 0 &&
+        data.signedUpAt is string && data.signedUpAt.size() >= 10 && data.signedUpAt.size() <= 64;
+    }
+
+    match /email_alerts/{alertId} {
+      allow get: if isValidId(alertId) && isFounderAdmin();
+      allow list: if isFounderAdmin();
+      allow create, update: if isValidId(alertId) && isFounderAdmin() && isValidEmailAlert(incoming());
+      allow delete: if isValidId(alertId) && isFounderAdmin();
     }
 
     match /system_test/{testId} {
